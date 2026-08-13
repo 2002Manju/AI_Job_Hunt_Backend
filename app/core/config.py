@@ -1,0 +1,43 @@
+from pydantic_settings import BaseSettings
+from typing import List, Optional
+
+class Settings(BaseSettings):
+    PROJECT_NAME: str = "AI Job Hunt Agent"
+    VERSION: str = "0.1.0"
+    API_V1_STR: str = "/api/v1"
+    
+    # Server configuration
+    PORT: int = 8000
+    HOST: str = "0.0.0.0"
+    DEBUG: bool = True
+    CORS_ORIGINS: List[str] = ["http://localhost:3000", "http://127.0.0.1:3000"]
+    
+    # Database Configuration
+    DATABASE_URL: str = "sqlite:///./ai_job_hunt.db"
+    SUPABASE_URL: Optional[str] = None
+    SUPABASE_ANON_KEY: Optional[str] = None
+    
+    # AI Providers
+    AI_PRIMARY_PROVIDER: str = "gemini"
+    AI_FALLBACK_PROVIDER: str = "openrouter"
+    
+    GEMINI_API_KEY: Optional[str] = None
+    GROQ_API_KEY: Optional[str] = None
+    OPENROUTER_API_KEY: Optional[str] = None
+    
+    OLLAMA_BASE_URL: str = "http://localhost:11434"
+    OLLAMA_MODEL: str = "llama3"
+    
+    # Notifications
+    TELEGRAM_BOT_TOKEN: Optional[str] = None
+    TELEGRAM_CHAT_ID: Optional[str] = None
+    
+    # Agent Scheduler Settings
+    AGENT_TIMEZONE: str = "Asia/Kolkata"
+    AGENT_RUN_TIME: str = "08:00"
+
+    class Config:
+        env_file = ".env"
+        case_sensitive = True
+
+settings = Settings()
