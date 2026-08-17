@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, Float, JSON, ForeignKey, DateTime, func
+from sqlalchemy import Column, String, Float, JSON, ForeignKey, DateTime, func, Integer
 from sqlalchemy.orm import relationship
 import uuid
 from app.core.database import Base
@@ -8,13 +8,24 @@ class JobPreference(Base):
 
     id = Column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
     user_id = Column(String, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
-    target_titles = Column(JSON, nullable=True)
-    locations = Column(JSON, nullable=True)
-    remote_preference = Column(String, default="any")
+    resume_id = Column(String, ForeignKey("resumes.id", ondelete="CASCADE"), nullable=True, index=True)
+    active_resume_id = Column(String, ForeignKey("resumes.id", ondelete="SET NULL"), nullable=True)
+    preset_name = Column(String, default="Default Strategy")
+    target_roles = Column(JSON, nullable=True)
+    alternative_titles = Column(JSON, nullable=True)
+    preferred_locations = Column(JSON, nullable=True)
+    excluded_locations = Column(JSON, nullable=True)
+    remote_type = Column(String, default="ANY")
     min_salary = Column(Float, nullable=True)
-    experience_level = Column(String, nullable=True)
-    min_match_score = Column(Float, default=75.0)
+    max_salary = Column(Float, nullable=True)
+    currency = Column(String, default="INR")
+    experience_level = Column(String, default="ANY")
+    min_match_score = Column(Integer, default=75)
+    preferred_company_size = Column(String, default="ANY")
+    excluded_companies = Column(JSON, nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
 
     user = relationship("User", back_populates="job_preferences")
+    resume = relationship("Resume", foreign_keys=[resume_id])
+    active_resume = relationship("Resume", foreign_keys=[active_resume_id])

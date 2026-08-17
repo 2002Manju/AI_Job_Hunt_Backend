@@ -4,6 +4,14 @@ from app.core.config import settings
 from app.api.health import router as health_router
 from app.api.resumes import router as resumes_router
 from app.api.ai import router as ai_router
+from app.api.profiles import router as profiles_router
+from app.api.preferences import router as preferences_router
+from app.api.collectors import router as collectors_router
+from app.api.jobs import router as jobs_router
+from app.api.matching import router as matching_router
+from app.api.dashboard import router as dashboard_router
+from app.api.notifications import router as notifications_router
+from app.api.agent import router as agent_router
 from app.core.database import init_db
 import logging
 
@@ -36,6 +44,14 @@ app.add_middleware(
 app.include_router(health_router, prefix=settings.API_V1_STR)
 app.include_router(resumes_router, prefix=settings.API_V1_STR)
 app.include_router(ai_router, prefix=settings.API_V1_STR)
+app.include_router(profiles_router, prefix=settings.API_V1_STR)
+app.include_router(preferences_router, prefix=settings.API_V1_STR)
+app.include_router(collectors_router, prefix=settings.API_V1_STR)
+app.include_router(jobs_router, prefix=settings.API_V1_STR)
+app.include_router(matching_router, prefix=settings.API_V1_STR)
+app.include_router(dashboard_router, prefix=settings.API_V1_STR)
+app.include_router(notifications_router, prefix=settings.API_V1_STR)
+app.include_router(agent_router, prefix=settings.API_V1_STR)
 
 @app.get("/")
 def root():

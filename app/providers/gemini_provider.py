@@ -10,7 +10,7 @@ from app.core.config import settings
 logger = logging.getLogger("ai_job_hunt_backend.gemini")
 
 class GeminiProvider(AbstractAIProvider):
-    def __init__(self, api_key: Optional[str] = None, model: str = "gemini-1.5-flash"):
+    def __init__(self, api_key: Optional[str] = None, model: str = "gemini-3.6-flash"):
         self.api_key = api_key or settings.GEMINI_API_KEY
         self.model = model
 

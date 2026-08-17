@@ -6,6 +6,10 @@ from typing import List
 from app.core.database import get_db
 from app.models.resume import Resume
 from app.models.user import User
+from app.models.candidate_profile import CandidateProfile
+from app.models.job_match import JobMatch
+from app.models.notification import Notification
+from app.models.job_preference import JobPreference
 from app.schemas.resume import ResumeResponse, ResumeListResponse
 from app.utils.pdf_parser import extract_text_from_pdf
 from app.utils.docx_parser import extract_text_from_docx
@@ -98,6 +102,12 @@ def delete_resume(resume_id: str, db: Session = Depends(get_db)):
     resume = db.query(Resume).filter(Resume.id == resume_id).first()
     if not resume:
         raise HTTPException(status_code=404, detail="Resume not found.")
+
+    # Fast bulk delete of dependent records to avoid slow cascading SQL constraints
+    db.query(JobMatch).filter(JobMatch.resume_id == resume_id).delete(synchronize_session=False)
+    db.query(CandidateProfile).filter(CandidateProfile.resume_id == resume_id).delete(synchronize_session=False)
+    db.query(JobPreference).filter(JobPreference.resume_id == resume_id).delete(synchronize_session=False)
+    
     db.delete(resume)
     db.commit()
     return None

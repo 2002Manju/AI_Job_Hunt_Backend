@@ -10,7 +10,7 @@ from app.core.config import settings
 logger = logging.getLogger("ai_job_hunt_backend.groq")
 
 class GroqProvider(AbstractAIProvider):
-    def __init__(self, api_key: Optional[str] = None, model: str = "llama-3.3-70b-versatile"):
+    def __init__(self, api_key: Optional[str] = None, model: str = "groq/compound-mini"):
         self.api_key = api_key or settings.GROQ_API_KEY
         self.model = model
         self.base_url = "https://api.groq.com/openai/v1/chat/completions"

@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     # Notifications
     TELEGRAM_BOT_TOKEN: Optional[str] = None
     TELEGRAM_CHAT_ID: Optional[str] = None
+    TELEGRAM_NOTIFICATIONS_ENABLED: bool = True
     
     # Agent Scheduler Settings
     AGENT_TIMEZONE: str = "Asia/Kolkata"

@@ -15,7 +15,7 @@ logger = logging.getLogger("ai_job_hunt_backend.ai_service")
 class AIService:
     """
     Central AI Provider Manager enforcing Rule #2:
-    Routes all AI tasks through pluggable providers with automatic primary -> fallback failover and retries.
+    Routes all AI tasks through pluggable providers with fast multi-provider failover chain.
     """
 
     def __init__(
@@ -27,9 +27,9 @@ class AIService:
         self.fallback_name = (fallback_name or settings.AI_FALLBACK_PROVIDER).lower()
 
         self._providers: Dict[str, AbstractAIProvider] = {
-            "openrouter": OpenRouterProvider(),
-            "gemini": GeminiProvider(),
             "groq": GroqProvider(),
+            "gemini": GeminiProvider(),
+            "openrouter": OpenRouterProvider(),
             "ollama": OllamaProvider(),
         }
 
@@ -39,34 +39,37 @@ class AIService:
             raise ValueError(f"Unknown AI Provider name: '{name}'. Available: {list(self._providers.keys())}")
         return self._providers[name_lower]
 
+    def _get_provider_chain(self) -> List[AbstractAIProvider]:
+        """Returns ordered chain of AI providers starting with primary, fallback, and remaining configured providers."""
+        chain = []
+        ordered_names = [self.primary_name, self.fallback_name, "gemini", "groq", "openrouter", "ollama"]
+        seen = set()
+        for name in ordered_names:
+            if name and name in self._providers and name not in seen:
+                chain.append(self._providers[name])
+                seen.add(name)
+        return chain
+
     async def _execute_with_failover(self, method_name: str, *args, **kwargs):
-        primary_provider = self.get_provider(self.primary_name)
-        fallback_provider = self.get_provider(self.fallback_name)
+        provider_chain = self._get_provider_chain()
+        last_error = None
 
-        # Attempt 1: Primary Provider with retry
-        for attempt in range(1, 3):
+        for provider in provider_chain:
             try:
-                method = getattr(primary_provider, method_name)
-                logger.info(f"Executing '{method_name}' using Primary Provider: {primary_provider.provider_name} (Attempt {attempt})")
+                method = getattr(provider, method_name)
+                logger.info(f"Executing '{method_name}' using AI Provider: {provider.provider_name}")
                 return await method(*args, **kwargs)
             except Exception as e:
-                logger.warning(f"Primary AI Provider '{primary_provider.provider_name}' failed (Attempt {attempt}/2): {e}")
-                if attempt < 2:
-                    await asyncio.sleep(1.0)
-
-        # Attempt 2: Failover to Fallback Provider
-        logger.warning(f"Failing over to Fallback AI Provider: {fallback_provider.provider_name}")
-        for attempt in range(1, 3):
-            try:
-                method = getattr(fallback_provider, method_name)
-                return await method(*args, **kwargs)
-            except Exception as e:
-                logger.error(f"Fallback AI Provider '{fallback_provider.provider_name}' failed (Attempt {attempt}/2): {e}")
-                if attempt < 2:
-                    await asyncio.sleep(1.0)
+                last_error = e
+                err_msg = str(e).lower()
+                logger.warning(f"AI Provider '{provider.provider_name}' failed for '{method_name}': {e}")
+                # If rate-limited or out of quota, instantly jump to next provider without sleeping
+                if "429" in err_msg or "rate limit" in err_msg or "402" in err_msg or "credits" in err_msg:
+                    continue
+                await asyncio.sleep(0.2)
 
         raise RuntimeError(
-            f"All AI Providers failed for method '{method_name}'. Primary ({self.primary_name}) and Fallback ({self.fallback_name}) were unsuccessful."
+            f"All AI Providers failed for method '{method_name}'. Errors: {last_error}"
         )
 
     async def generate_text(self, prompt: str, system_instruction: Optional[str] = None) -> str:

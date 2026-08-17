@@ -1,4 +1,4 @@
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, text
 from sqlalchemy.orm import sessionmaker, declarative_base
 from app.core.config import settings
 
@@ -21,4 +21,31 @@ def get_db():
 def init_db():
     import app.models  # noqa: F401
     Base.metadata.create_all(bind=engine)
-
+    
+    # Auto-add missing columns to existing live tables if needed
+    if not database_url.startswith("sqlite"):
+        try:
+            with engine.connect() as conn:
+                alter_queries = [
+                    "ALTER TABLE job_preferences ADD COLUMN IF NOT EXISTS target_roles JSON;",
+                    "ALTER TABLE job_preferences ADD COLUMN IF NOT EXISTS alternative_titles JSON;",
+                    "ALTER TABLE job_preferences ADD COLUMN IF NOT EXISTS preferred_locations JSON;",
+                    "ALTER TABLE job_preferences ADD COLUMN IF NOT EXISTS excluded_locations JSON;",
+                    "ALTER TABLE job_preferences ADD COLUMN IF NOT EXISTS remote_type VARCHAR DEFAULT 'ANY';",
+                    "ALTER TABLE job_preferences ADD COLUMN IF NOT EXISTS max_salary FLOAT;",
+                    "ALTER TABLE job_preferences ADD COLUMN IF NOT EXISTS currency VARCHAR DEFAULT 'INR';",
+                    "ALTER TABLE job_preferences ADD COLUMN IF NOT EXISTS preferred_company_size VARCHAR DEFAULT 'ANY';",
+                    "ALTER TABLE job_preferences ADD COLUMN IF NOT EXISTS excluded_companies JSON;",
+                    "ALTER TABLE job_preferences ADD COLUMN IF NOT EXISTS active_resume_id VARCHAR;",
+                    "ALTER TABLE job_preferences ADD COLUMN IF NOT EXISTS resume_id VARCHAR;",
+                    "ALTER TABLE job_preferences ADD COLUMN IF NOT EXISTS preset_name VARCHAR DEFAULT 'Default Strategy';",
+                    "ALTER TABLE job_matches ADD COLUMN IF NOT EXISTS resume_id VARCHAR;"
+                ]
+                for q in alter_queries:
+                    try:
+                        conn.execute(text(q))
+                        conn.commit()
+                    except Exception:
+                        pass
+        except Exception:
+            pass
