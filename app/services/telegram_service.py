@@ -21,23 +21,24 @@ class TelegramService:
     def _get_api_url(self) -> str:
         return f"https://api.telegram.org/bot{self.bot_token}/sendMessage"
 
-    async def send_message(self, text: str, parse_mode: str = "HTML") -> bool:
+    async def send_message(self, text: str, parse_mode: str = "HTML", chat_id: Optional[str] = None) -> bool:
         """Sends a message via Telegram Bot API."""
-        if not self.bot_token or not self.chat_id:
+        dest_chat_id = chat_id or self.chat_id
+        if not self.bot_token or not dest_chat_id:
             logger.warning("Telegram Bot Token or Chat ID missing. Skipping message send.")
             return False
 
         try:
             async with httpx.AsyncClient(timeout=10.0) as client:
                 payload = {
-                    "chat_id": self.chat_id,
+                    "chat_id": dest_chat_id,
                     "text": text,
                     "parse_mode": parse_mode,
                     "disable_web_page_preview": False
                 }
                 response = await client.post(self._get_api_url(), json=payload)
                 if response.status_code == 200:
-                    logger.info("Successfully dispatched Telegram notification.")
+                    logger.info(f"Successfully dispatched Telegram notification to chat '{dest_chat_id}'.")
                     return True
                 else:
                     logger.error(f"Telegram API failed with HTTP {response.status_code}: {response.text}")
@@ -50,6 +51,14 @@ class TelegramService:
         self, user_id: str, job: Job, match: JobMatch, db: Session, current_index: int = 1, total_count: int = 1
     ) -> bool:
         """Formats and sends a high-match job alert card to Telegram with count numbers."""
+        from app.models.user import User
+        user = db.query(User).filter(User.id == user_id).first()
+        target_chat_id = user.telegram_chat_id if (user and user.telegram_chat_id) else self.chat_id
+
+        if not self.bot_token or not target_chat_id:
+            logger.warning(f"Telegram Bot Token or Chat ID missing for user '{user_id}'. Skipping alert send.")
+            return False
+
         # Check duplicate notification in DB
         existing = db.query(Notification).filter(
             Notification.user_id == user_id,
@@ -78,7 +87,7 @@ class TelegramService:
             f"🔗 <a href='{job.url}'><b>Click Here to Apply on Portal</b></a>"
         )
 
-        sent = await self.send_message(card_html)
+        sent = await self.send_message(card_html, chat_id=target_chat_id)
         if sent:
             notif = Notification(
                 user_id=user_id,

@@ -8,6 +8,7 @@ from app.models.candidate_profile import CandidateProfile
 from app.models.job_preference import JobPreference
 from app.models.job import Job
 from app.models.job_match import JobMatch
+from app.models.saved_job import SavedJob
 from app.services.matching.scorer import deterministic_scorer
 from app.agents.resume_agent import resume_agent
 
@@ -125,6 +126,19 @@ class MatchingEngine:
                     ai_reasoning=fit_reason
                 )
                 db.add(new_match)
+
+            # Stage 4: Auto-save matched job for candidate if fit is positive (score >= 60)
+            if recommendation != "SKIP" and breakdown.total_score >= 60.0:
+                existing_saved = db.query(SavedJob).filter(
+                    SavedJob.user_id == resume.user_id,
+                    SavedJob.job_id == job.id
+                ).first()
+                if not existing_saved:
+                    db.add(SavedJob(
+                        user_id=resume.user_id,
+                        job_id=job.id,
+                        status="saved"
+                    ))
 
             matched_count += 1
 

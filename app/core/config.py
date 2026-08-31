@@ -33,6 +33,9 @@ class Settings(BaseSettings):
     TELEGRAM_CHAT_ID: Optional[str] = None
     TELEGRAM_NOTIFICATIONS_ENABLED: bool = True
     
+    # Job Source API Keys
+    RAPIDAPI_KEY: Optional[str] = None
+
     # Agent Scheduler Settings
     AGENT_TIMEZONE: str = "Asia/Kolkata"
     AGENT_RUN_TIME: str = "08:00"

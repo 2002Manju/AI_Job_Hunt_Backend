@@ -74,7 +74,7 @@ async def get_job_matches_for_resume(
 
     matches = db.query(JobMatch).filter(
         (JobMatch.resume_id == resume_id) | (JobMatch.candidate_profile_id == profile.id),
-        JobMatch.overall_score >= 60.0,
+        JobMatch.overall_score >= float(min_score),
         JobMatch.recommendation != "SKIP"
     ).order_by(JobMatch.overall_score.desc()).all()
 

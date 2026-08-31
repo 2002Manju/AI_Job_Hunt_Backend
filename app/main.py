@@ -12,6 +12,9 @@ from app.api.matching import router as matching_router
 from app.api.dashboard import router as dashboard_router
 from app.api.notifications import router as notifications_router
 from app.api.agent import router as agent_router
+from app.api.saved_jobs import router as saved_jobs_router
+from app.api.auth import router as auth_router
+from app.api.admin import router as admin_router
 from app.core.database import init_db
 import logging
 
@@ -52,6 +55,9 @@ app.include_router(matching_router, prefix=settings.API_V1_STR)
 app.include_router(dashboard_router, prefix=settings.API_V1_STR)
 app.include_router(notifications_router, prefix=settings.API_V1_STR)
 app.include_router(agent_router, prefix=settings.API_V1_STR)
+app.include_router(saved_jobs_router, prefix=settings.API_V1_STR)
+app.include_router(auth_router, prefix=settings.API_V1_STR)
+app.include_router(admin_router, prefix=settings.API_V1_STR)
 
 @app.get("/")
 def root():

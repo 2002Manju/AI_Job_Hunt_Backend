@@ -27,6 +27,7 @@ class CandidateProfileExtraction(BaseModel):
     experience: List[ExperienceItem] = []
     education: List[EducationItem] = []
     target_roles: List[str] = []
+    total_experience_years: Optional[float] = None  # Calculated from experience dates
 
 class CandidateProfileUpdate(BaseModel):
     full_name: Optional[str] = None

@@ -75,34 +75,52 @@ class AutonomousJobDiscoveryAgent:
                 match_res = await matching_engine.match_resume(resume.id, db)
                 total_matches_generated += match_res.get("total_matches_persisted", 0)
 
-                # Step 4: Dispatch High-Quality Matches (Score >= 70) to Telegram
+                # Step 4: Dispatch High-Quality Matches (Score >= 70) to Telegram (Mixed Portal Selection, max 15 daily)
                 if not dry_run:
-                    top_matches = (
+                    all_high_matches = (
                         db.query(JobMatch)
                         .filter(JobMatch.resume_id == resume.id, JobMatch.overall_score >= 70.0)
                         .order_by(JobMatch.overall_score.desc())
                         .all()
                     )
 
-                    for idx, match in enumerate(top_matches[:10]):
-                        job = db.query(Job).filter(Job.id == match.job_id).first()
-                        if job:
-                            try:
-                                sent = await telegram_service.send_job_alert(
-                                    user_id=resume.user_id,
-                                    job=job,
-                                    match=match,
-                                    db=db,
-                                    current_index=idx + 1,
-                                    total_count=min(len(top_matches), 10)
-                                )
-                                if sent:
-                                    notifications_sent += 1
-                            except Exception as ne:
-                                logger.warning(f"Failed to dispatch Telegram alert for '{job.title}': {ne}")
+                    # Group matches by portal source_id for balanced mixed-portal selection
+                    portal_buckets = {}
+                    for m in all_high_matches:
+                        j = db.query(Job).filter(Job.id == m.job_id).first()
+                        if j:
+                            src = (j.source_id or 'other').lower()
+                            if src not in portal_buckets:
+                                portal_buckets[src] = []
+                            portal_buckets[src].append((m, j))
+
+                    # Round-robin selection up to 15 total daily alerts
+                    selected_for_alert = []
+                    bucket_keys = list(portal_buckets.keys())
+                    while len(selected_for_alert) < 15 and any(portal_buckets.values()):
+                        for k in bucket_keys:
+                            if portal_buckets[k]:
+                                selected_for_alert.append(portal_buckets[k].pop(0))
+                                if len(selected_for_alert) >= 15:
+                                    break
+
+                    for idx, (match, job) in enumerate(selected_for_alert):
+                        try:
+                            sent = await telegram_service.send_job_alert(
+                                user_id=resume.user_id,
+                                job=job,
+                                match=match,
+                                db=db,
+                                current_index=idx + 1,
+                                total_count=len(selected_for_alert)
+                            )
+                            if sent:
+                                notifications_sent += 1
+                        except Exception as ne:
+                            logger.warning(f"Failed to dispatch Telegram alert for '{job.title}': {ne}")
 
             run_record.status = "completed"
-            run_record.jobs_found = total_jobs_fetched
+            run_record.jobs_found = db.query(Job).count()
             run_record.jobs_matched = total_matches_generated
             run_record.notifications_sent = notifications_sent
             run_record.completed_at = datetime.now(timezone.utc)

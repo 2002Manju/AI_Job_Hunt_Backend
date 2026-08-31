@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, Text, JSON, ForeignKey, DateTime, func
+from sqlalchemy import Column, String, Text, JSON, ForeignKey, DateTime, func, Float
 from sqlalchemy.orm import relationship
 import uuid
 from app.core.database import Base
@@ -18,6 +18,7 @@ class CandidateProfile(Base):
     experience = Column(JSON, nullable=True)
     education = Column(JSON, nullable=True)
     target_roles = Column(JSON, nullable=True)
+    total_experience_years = Column(Float, nullable=True)  # Auto-computed from resume
     vector_embedding = Column(JSON, nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())

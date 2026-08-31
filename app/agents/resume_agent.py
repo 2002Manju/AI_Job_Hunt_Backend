@@ -19,6 +19,7 @@ CRITICAL GUIDELINES:
 2. INFERRED SKILLS: List skills logically demonstrated by projects or roles but not explicitly named in the skills section.
 3. PREVENT HALLUCINATION: Never invent companies, degrees, or years of experience not supported by the document.
 4. TARGET ROLES: Infer 3-5 realistic target job titles that match the candidate's career level and skill set.
+5. TOTAL EXPERIENCE YEARS: Calculate the candidate's total professional experience in years by summing up non-overlapping work experience durations from start_date to end_date (or present). Return this as a decimal number (e.g., 2.5 for 2 years 6 months). If dates are ambiguous, make a conservative estimate based on number of roles.
 """
 
 class ResumeAnalysisAgent:
@@ -68,6 +69,7 @@ Please analyze the following raw resume text and extract the candidate profile:
             existing_profile.experience = experience_dict
             existing_profile.education = education_dict
             existing_profile.target_roles = extraction.target_roles
+            existing_profile.total_experience_years = extraction.total_experience_years
             existing_profile.vector_embedding = vector_embedding
             db.commit()
             db.refresh(existing_profile)
@@ -85,6 +87,7 @@ Please analyze the following raw resume text and extract the candidate profile:
                 experience=experience_dict,
                 education=education_dict,
                 target_roles=extraction.target_roles,
+                total_experience_years=extraction.total_experience_years,
                 vector_embedding=vector_embedding
             )
             db.add(profile)

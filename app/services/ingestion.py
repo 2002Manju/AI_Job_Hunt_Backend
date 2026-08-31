@@ -1,11 +1,16 @@
 import hashlib
 import re
+import logging
 from typing import Dict, List, Any, Optional
 from sqlalchemy.orm import Session
 
 from app.collectors.registry import job_source_registry
 from app.models.job import Job
+from app.models.candidate_profile import CandidateProfile
+from app.models.job_preference import JobPreference
 from app.schemas.job import NormalizedJob
+
+logger = logging.getLogger("ai_job_hunt_backend.ingestion")
 
 def clean_text_or_html(text: Optional[str]) -> str:
     """Strip raw HTML tags, excess whitespace, and normalize string content."""
@@ -25,12 +30,48 @@ class JobIngestionService:
     def __init__(self):
         self.registry = job_source_registry
 
-    async def ingest_from_source(self, source_id: str, db: Session) -> Dict[str, Any]:
+    async def ingest_from_source(
+        self,
+        source_id: str,
+        db: Session,
+        query: Optional[str] = None,
+        location: Optional[str] = None
+    ) -> Dict[str, Any]:
         source = self.registry.get(source_id)
         if not source:
             raise ValueError(f"Job source '{source_id}' is not registered.")
 
-        raw_jobs: List[NormalizedJob] = await source.search_jobs(limit=100)
+        # Dynamically fetch Candidate Profile & Preference for Title, Location & Skills
+        search_query = query
+        search_location = location
+
+        if not search_query or not search_location:
+            cand_profile = db.query(CandidateProfile).first()
+            cand_pref = db.query(JobPreference).first()
+
+            if cand_pref and cand_pref.target_roles:
+                search_query = cand_pref.target_roles[0]
+            elif cand_profile and cand_profile.target_roles:
+                search_query = cand_profile.target_roles[0]
+            elif cand_profile and cand_profile.skills:
+                search_query = f"{cand_profile.skills[0]} Developer"
+            else:
+                search_query = "Software Engineer"
+
+            if cand_pref and cand_pref.preferred_locations:
+                search_location = cand_pref.preferred_locations[0]
+            elif cand_profile and cand_profile.location:
+                search_location = cand_profile.location
+            else:
+                search_location = "Bengaluru"
+
+        logger.info(f"Ingesting from '{source_id}' with strict Title/Skill='{search_query}', Location='{search_location}'...")
+
+        raw_jobs: List[NormalizedJob] = await source.search_jobs(
+            query=search_query,
+            location=search_location,
+            limit=50
+        )
         
         fetched_count = len(raw_jobs)
         inserted_count = 0
@@ -39,12 +80,25 @@ class JobIngestionService:
         existing_hashes = set(
             row[0] for row in db.query(Job.content_hash).all() if row[0]
         )
+        existing_external_ids = set(
+            row[0] for row in db.query(Job.external_id).all() if row[0]
+        )
+        existing_fingerprints = set(
+            f"{(row.company or '').lower().strip()}:{(row.title or '').lower().strip()}:{(row.location or '').lower().strip()}"
+            for row in db.query(Job.company, Job.title, Job.location).all()
+            if row.company and row.title
+        )
 
         new_job_models = []
         for raw_job in raw_jobs:
             content_hash = raw_job.content_hash or compute_content_hash(raw_job)
+            fingerprint = f"{(raw_job.company or '').lower().strip()}:{(raw_job.title or '').lower().strip()}:{(raw_job.location or '').lower().strip()}"
             
-            if content_hash in existing_hashes:
+            if (
+                content_hash in existing_hashes or 
+                (raw_job.source_job_id and raw_job.source_job_id in existing_external_ids) or
+                fingerprint in existing_fingerprints
+            ):
                 skipped_count += 1
                 continue
 
@@ -71,6 +125,9 @@ class JobIngestionService:
             )
             new_job_models.append(job_model)
             existing_hashes.add(content_hash)
+            if raw_job.source_job_id:
+                existing_external_ids.add(raw_job.source_job_id)
+            existing_fingerprints.add(fingerprint)
             inserted_count += 1
 
         if new_job_models:
@@ -85,7 +142,12 @@ class JobIngestionService:
             "skipped_duplicates": skipped_count
         }
 
-    async def ingest_all(self, db: Session) -> Dict[str, Any]:
+    async def ingest_all(
+        self,
+        db: Session,
+        query: Optional[str] = None,
+        location: Optional[str] = None
+    ) -> Dict[str, Any]:
         results = []
         total_fetched = 0
         total_inserted = 0
@@ -94,7 +156,7 @@ class JobIngestionService:
         active_sources = self.registry.get_all()
         for source_id, source in active_sources.items():
             try:
-                res = await self.ingest_from_source(source_id, db)
+                res = await self.ingest_from_source(source_id, db, query=query, location=location)
                 results.append(res)
                 total_fetched += res["fetched"]
                 total_inserted += res["inserted"]

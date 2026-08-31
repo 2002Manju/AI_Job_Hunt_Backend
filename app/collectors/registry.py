@@ -1,23 +1,31 @@
 import logging
 from typing import Dict, List, Optional
 from app.collectors.base import AbstractJobSource
-from app.collectors.greenhouse_india_collector import greenhouse_india_job_source
-from app.collectors.lever_india_collector import lever_india_job_source
 from app.collectors.india_jobs_collector import india_jobs_collector
+from app.collectors.naukri_collector import naukri_job_collector
+from app.collectors.linkedin_collector import linkedin_job_collector
+from app.collectors.indeed_collector import indeed_job_collector
+from app.collectors.foundit_collector import foundit_job_collector
 from app.collectors.remotive_collector import remotive_job_source
 from app.collectors.jobicy_collector import jobicy_job_source
+from app.collectors.greenhouse_india_collector import greenhouse_india_job_source
+from app.collectors.lever_india_collector import lever_india_job_source
 
 logger = logging.getLogger("ai_job_hunt_backend.collectors.registry")
 
 class JobSourceRegistry:
     def __init__(self):
         self._sources: Dict[str, AbstractJobSource] = {}
-        # Auto-register Live Company Career Boards & India Tech Job Collectors (All Company Sizes)
-        self.register(greenhouse_india_job_source)
-        self.register(lever_india_job_source)
-        self.register(india_jobs_collector)
-        self.register(remotive_job_source)
-        self.register(jobicy_job_source)
+        # Registered Live India & Free Global Collectors
+        self.register(naukri_job_collector)          # 1. Naukri Live (India)
+        self.register(linkedin_job_collector)        # 2. LinkedIn Live (India)
+        self.register(indeed_job_collector)          # 3. Indeed Live (India)
+        self.register(foundit_job_collector)         # 4. Foundit Live (Monster India)
+        self.register(greenhouse_india_job_source)   # 5. Greenhouse Live Official Company Boards (FREE & UNLIMITED)
+        self.register(lever_india_job_source)        # 6. Lever Live Official Company Boards (FREE & UNLIMITED)
+        self.register(remotive_job_source)           # 7. Remotive Live Remote Tech Feed (FREE & UNLIMITED)
+        self.register(jobicy_job_source)             # 8. Jobicy Live Global Tech Feed (FREE & UNLIMITED)
+        self.register(india_jobs_collector)          # 9. Test/Mock Collector
 
     def register(self, source: AbstractJobSource) -> None:
         self._sources[source.source_id] = source

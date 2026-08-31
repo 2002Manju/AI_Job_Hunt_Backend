@@ -75,16 +75,24 @@ class QueryGenerator:
         primary_skills = skills[:4]
         secondary_skills = skills[4:8]
 
-        # Calculate experience years dynamically
+        # Use AI-extracted total_experience_years from resume analysis (authoritative source).
+        # Fall back to a rough heuristic (count of entries × 1.5 yrs) ONLY if not present.
         exp_entries = profile.experience or []
-        exp_years = round(len(exp_entries) * 1.5, 1) if exp_entries else 2.0
+        if profile.total_experience_years is not None and profile.total_experience_years > 0:
+            exp_years = round(profile.total_experience_years, 1)
+        elif exp_entries:
+            # Conservative fallback: average ~1 yr per entry to avoid over-estimating
+            exp_years = round(len(exp_entries) * 1.0, 1)
+        else:
+            exp_years = 0.0
 
-        if exp_years >= 6.0:
+        # Standard industry seniority tiers
+        if exp_years >= 5.0:
             seniority = "Senior"
-        elif exp_years >= 3.0:
+        elif exp_years >= 2.0:
             seniority = "Mid-Level"
         else:
-            seniority = "Associate / Junior"
+            seniority = "Junior"
 
         cur_loc = (preference.preferred_locations[0] if preference and preference.preferred_locations else profile.location) or "Bengaluru, India"
         pref_locs = (preference.preferred_locations if preference and preference.preferred_locations else [cur_loc, "Bengaluru, India", "India Remote"])

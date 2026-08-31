@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+﻿from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 from typing import Optional, List
 import math
@@ -11,22 +11,42 @@ from app.services.ingestion import job_ingestion_service
 router = APIRouter(prefix="/jobs", tags=["jobs"])
 
 @router.post("/sync", status_code=status.HTTP_200_OK)
-async def sync_jobs_now(db: Session = Depends(get_db)):
-    """Trigger job ingestion across all active collectors and ingest new unique jobs."""
-    result = await job_ingestion_service.ingest_all(db)
+async def sync_jobs_now(
+    query: Optional[str] = Query(default=None, description="Target job title or skill filter"),
+    location: Optional[str] = Query(default=None, description="Target location filter"),
+    source_id: Optional[str] = Query(default=None, description="Target portal filter: naukri, linkedin, indeed, foundit"),
+    db: Session = Depends(get_db)
+):
+    """Trigger job ingestion across active collectors filtered by query, location, and optional portal source_id."""
+    if source_id and source_id != "all":
+        result = await job_ingestion_service.ingest_from_source(source_id, db, query=query, location=location)
+        return {
+            "status": "success",
+            "total_sources": 1,
+            "total_fetched": result.get("fetched", 0),
+            "total_inserted": result.get("inserted", 0),
+            "total_skipped_duplicates": result.get("skipped_duplicates", 0),
+            "sources_detail": [result]
+        }
+    
+    result = await job_ingestion_service.ingest_all(db, query=query, location=location)
     return result
 
 @router.get("", response_model=JobListResponse)
 def list_jobs(
     query: Optional[str] = Query(default=None, description="Search query for title, company, or skills"),
+    source_id: Optional[str] = Query(default=None, description="Filter by portal: naukri, linkedin, indeed, foundit"),
     remote_type: Optional[str] = Query(default=None, description="Filter by remote mode: REMOTE_ONLY, HYBRID, ONSITE"),
     location: Optional[str] = Query(default=None, description="Filter by target location"),
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db)
 ):
-    """Retrieve paginated jobs with optional search filtering."""
+    """Retrieve paginated jobs with portal filtering (Naukri, LinkedIn, Indeed, Foundit)."""
     q = db.query(Job)
+
+    if source_id and source_id != "all":
+        q = q.filter(Job.source_id.ilike(f"%{source_id.strip()}%"))
 
     if query:
         search_pattern = f"%{query.strip()}%"
