@@ -59,35 +59,87 @@ class TelegramService:
             logger.warning(f"Telegram Bot Token or Chat ID missing for user '{user_id}'. Skipping alert send.")
             return False
 
-        # Check duplicate notification in DB
-        existing = db.query(Notification).filter(
+        # Check duplicate notification in DB by job_id OR by matching (company, title)
+        existing = db.query(Notification).join(Job, Notification.job_id == Job.id).filter(
             Notification.user_id == user_id,
-            Notification.job_id == job.id,
-            Notification.channel == "telegram"
+            Notification.channel == "telegram",
+            (
+                (Notification.job_id == job.id) |
+                ((Job.company == job.company) & (Job.title == job.title))
+            )
         ).first()
 
         if existing:
-            logger.info(f"Notification already sent for job '{job.title}' to user '{user_id}'. Skipping duplicate.")
-            return True
+            logger.info(f"Notification already sent for job '{job.title}' at '{job.company}' to user '{user_id}'. Skipping duplicate.")
+            return False
 
         skills_str = ", ".join(match.matched_skills[:5]) if match.matched_skills else "General Tech Stack"
         missing_str = ", ".join(match.missing_skills[:3]) if match.missing_skills else "None"
 
         count_badge = f"[{current_index} of {total_count}]" if total_count > 1 else ""
 
+        raw_src = (job.source_id or "").lower()
+        if "naukri" in raw_src:
+            portal_name = "Naukri.com"
+            portal_emoji = "💼"
+        elif "linkedin" in raw_src:
+            portal_name = "LinkedIn"
+            portal_emoji = "🔷"
+        elif "indeed" in raw_src:
+            portal_name = "Indeed"
+            portal_emoji = "🔍"
+        elif "foundit" in raw_src:
+            portal_name = "Foundit"
+            portal_emoji = "🌐"
+        elif "greenhouse" in raw_src:
+            portal_name = "Greenhouse"
+            portal_emoji = "🌱"
+        elif "lever" in raw_src:
+            portal_name = "Lever"
+            portal_emoji = "⚡"
+        elif "remotive" in raw_src:
+            portal_name = "Remotive"
+            portal_emoji = "✈️"
+        elif "jobicy" in raw_src:
+            portal_name = "Jobicy"
+            portal_emoji = "💻"
+        else:
+            portal_name = f"{job.company} Career Portal"
+            portal_emoji = "🏢"
+
+        # Direct application click tracking URL
+        tracking_apply_url = f"http://localhost:8000/api/v1/jobs/click/{job.id}?user_id={user_id}"
+
+        salary_line = ""
+        if job.salary_min or job.salary_max:
+            salary_min_l = round((job.salary_min or 0) / 100000, 1)  # Convert to LPA
+            salary_max_l = round((job.salary_max or 0) / 100000, 1)
+            if salary_min_l > 0 and salary_max_l > 0:
+                salary_line = f"\n💰 <b>Salary:</b> ₹{salary_min_l}L – ₹{salary_max_l}L PA"
+            elif salary_max_l > 0:
+                salary_line = f"\n💰 <b>Salary:</b> Up to ₹{salary_max_l}L PA"
+            elif salary_min_l > 0:
+                salary_line = f"\n💰 <b>Salary:</b> ₹{salary_min_l}L+ PA"
+
         card_html = (
-            f"🎯 <b>NEW HIGH MATCH JOB ALERT {count_badge}</b>\n\n"
+            f"🎯 <b>NEW HIGH MATCH JOB ALERT {count_badge}</b>\n"
+            f"{portal_emoji} <b>Source Portal:</b> <b>[{portal_name}]</b>\n\n"
             f"💼 <b>Title:</b> {job.title}\n"
             f"🏢 <b>Company:</b> {job.company}\n"
             f"📍 <b>Location:</b> {job.location}\n"
             f"⭐ <b>Match Score:</b> <b>{int(match.overall_score)}% ({match.match_grade})</b>\n\n"
             f"💡 <b>AI Reasoning:</b>\n{match.ai_reasoning}\n\n"
             f"✅ <b>Matched Skills:</b> {skills_str}\n"
-            f"⚠️ <b>Missing Skills:</b> {missing_str}\n\n"
-            f"🔗 <a href='{job.url}'><b>Click Here to Apply on Portal</b></a>"
+            f"⚠️ <b>Missing Skills:</b> {missing_str}\n"
+            f"{salary_line}\n\n"
+            f"🔗 <a href='{tracking_apply_url}'><b>Click Here to Apply on {portal_name}</b></a>"
         )
 
         sent = await self.send_message(card_html, chat_id=target_chat_id)
+        if not sent and target_chat_id != self.chat_id:
+            logger.info("User-specific Telegram chat_id failed. Retrying with default TELEGRAM_CHAT_ID fallback...")
+            sent = await self.send_message(card_html, chat_id=self.chat_id)
+
         if sent:
             notif = Notification(
                 user_id=user_id,
@@ -101,7 +153,7 @@ class TelegramService:
 
         return sent
 
-    async def send_daily_digest(self, total_evaluated: int, top_matches: List[Dict[str, Any]]) -> bool:
+    async def send_daily_digest_old(self, total_evaluated: int, top_matches: List[Dict[str, Any]]) -> bool:
         """Formats and dispatches a daily job hunt summary digest card."""
         if not top_matches:
             msg = f"📊 <b>DAILY AI JOB HUNT DIGEST</b>\n\nEvaluated {total_evaluated} live postings today. No high-confidence matches found matching your candidate criteria."
@@ -120,5 +172,85 @@ class TelegramService:
             )
 
         return await self.send_message("\n".join(msg_lines))
+
+    async def send_daily_digest(
+        self,
+        user_id: str,
+        stats: dict,
+        top_jobs: list,
+        skill_gaps: list,
+        db
+    ) -> bool:
+        """
+        Sends a formatted Daily Job Hunt Digest card to Telegram at end of day.
+        stats: dict with keys: new_jobs, high_matches, disqualified_exp, disqualified_location
+        top_jobs: list of (job_title, company, score) tuples
+        skill_gaps: list of (skill_name, count) tuples — skills you're missing most
+        """
+        from app.models.user import User
+        from datetime import datetime
+        import pytz
+
+        user = db.query(User).filter(User.id == user_id).first()
+        target_chat_id = user.telegram_chat_id if (user and user.telegram_chat_id) else self.chat_id
+
+        if not self.bot_token or not target_chat_id:
+            return False
+
+        now_ist = datetime.now(pytz.timezone('Asia/Kolkata'))
+        date_str = now_ist.strftime("%B %d, %Y")
+
+        top_jobs_lines = ""
+        for i, (title, company, score) in enumerate(top_jobs[:3], 1):
+            top_jobs_lines += f"  {i}. {company} — {title} ({score}%)\n"
+
+        skill_gap_lines = ""
+        for skill, count in skill_gaps[:5]:
+            skill_gap_lines += f"  • {skill} (needed in {count} jobs)\n"
+
+        digest_html = (
+            f"📊 <b>DAILY JOB HUNT DIGEST</b>\n"
+            f"📅 {date_str}\n"
+            f"{'─' * 28}\n\n"
+            f"🟢 <b>New Jobs Scanned Today:</b> {stats.get('new_jobs', 0)}\n"
+            f"⭐ <b>High Matches (≥80%):</b> {stats.get('high_matches', 0)} jobs\n"
+            f"❌ <b>Disqualified (Experience):</b> {stats.get('disqualified_exp', 0)} jobs\n"
+            f"📍 <b>Disqualified (Location):</b> {stats.get('disqualified_location', 0)} jobs\n\n"
+        )
+
+        if top_jobs_lines:
+            digest_html += f"🏆 <b>Today's Top Matches:</b>\n{top_jobs_lines}\n"
+
+        if skill_gap_lines:
+            digest_html += f"📚 <b>Skills You're Missing Most:</b>\n{skill_gap_lines}\n"
+
+        digest_html += f"🌅 <b>Next sync:</b> Tomorrow 8:00 AM IST"
+
+        return await self.send_message(digest_html, chat_id=target_chat_id)
+
+    async def send_cover_letter(
+        self,
+        user_id: str,
+        job: Job,
+        cover_letter_text: str,
+        db
+    ) -> bool:
+        """Sends a formatted cover letter to Telegram as a follow-up to an EXCELLENT job alert."""
+        from app.models.user import User
+        user = db.query(User).filter(User.id == user_id).first()
+        target_chat_id = user.telegram_chat_id if (user and user.telegram_chat_id) else self.chat_id
+
+        if not self.bot_token or not target_chat_id:
+            return False
+
+        card_html = (
+            f"📝 <b>AUTO-GENERATED COVER LETTER</b>\n"
+            f"🏢 <b>For:</b> {job.title} at {job.company}\n"
+            f"{chr(8212) * 28}\n\n"
+            f"{cover_letter_text}\n\n"
+            f"<i>✏️ Tip: Copy, personalise slightly, and paste into the application form!</i>"
+        )
+
+        return await self.send_message(card_html, chat_id=target_chat_id)
 
 telegram_service = TelegramService()

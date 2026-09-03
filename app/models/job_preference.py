@@ -23,6 +23,7 @@ class JobPreference(Base):
     min_match_score = Column(Integer, default=75)
     preferred_company_size = Column(String, default="ANY")
     excluded_companies = Column(JSON, nullable=True)
+    priority_companies = Column(JSON, nullable=True)  # Dream companies that get +5 score bonus
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
 

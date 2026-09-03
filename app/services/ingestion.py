@@ -12,6 +12,50 @@ from app.schemas.job import NormalizedJob
 
 logger = logging.getLogger("ai_job_hunt_backend.ingestion")
 
+def _extract_skills_from_description(description: str, title: str) -> list:
+    """
+    Extracts technical skills from job description text using regex pattern matching.
+    Returns a list of normalized skill names found in the text.
+    """
+    import re
+    from app.services.matching.skill_normalizer import SKILL_ALIASES
+    
+    full_text = ((title or "") + " " + (description or "")).lower()
+    found_skills = set()
+    
+    # Check each known skill alias against the full text
+    for alias, canonical in SKILL_ALIASES.items():
+        # Use word boundary matching to avoid partial matches
+        pattern = r'\b' + re.escape(alias) + r'\b'
+        if re.search(pattern, full_text):
+            found_skills.add(canonical.title())
+    
+    # Additional common patterns not in aliases
+    extra_patterns = [
+        (r'\bsql\b', 'SQL'), (r'\bnosql\b', 'NoSQL'),
+        (r'\belasticsearch\b', 'Elasticsearch'), (r'\bkafka\b', 'Kafka'),
+        (r'\brabbitmq\b', 'RabbitMQ'), (r'\bnginx\b', 'Nginx'),
+        (r'\blinux\b', 'Linux'), (r'\bjira\b', 'Jira'),
+        (r'\bci/cd\b', 'CI/CD'), (r'\bcicd\b', 'CI/CD'),
+        (r'\bjenkins\b', 'Jenkins'), (r'\bgithub actions\b', 'GitHub Actions'),
+        (r'\bterraform\b', 'Terraform'), (r'\bansible\b', 'Ansible'),
+        (r'\bcelery\b', 'Celery'), (r'\bpandas\b', 'Pandas'),
+        (r'\bnumpy\b', 'NumPy'), (r'\bscikit-learn\b', 'Scikit-learn'),
+        (r'\btensorflow\b', 'TensorFlow'), (r'\bpytorch\b', 'PyTorch'),
+        (r'\blangchain\b', 'LangChain'), (r'\bopenai\b', 'OpenAI API'),
+        (r'\bgemini\b', 'Gemini API'), (r'\bwebsocket\b', 'WebSocket'),
+        (r'\bgrpc\b', 'gRPC'), (r'\boauth\b', 'OAuth'),
+        (r'\bjwt\b', 'JWT'), (r'\bprisma\b', 'Prisma'),
+        (r'\bdrizzle\b', 'Drizzle ORM'), (r'\bstripe\b', 'Stripe API'),
+        (r'\btailwind\b', 'Tailwind CSS'), (r'\bsass\b', 'SCSS/SASS'),
+        (r'\bwebpack\b', 'Webpack'), (r'\bvite\b', 'Vite'),
+    ]
+    for pattern, skill_name in extra_patterns:
+        if re.search(pattern, full_text):
+            found_skills.add(skill_name)
+    
+    return sorted(list(found_skills))
+
 def clean_text_or_html(text: Optional[str]) -> str:
     """Strip raw HTML tags, excess whitespace, and normalize string content."""
     if not text:
@@ -35,7 +79,9 @@ class JobIngestionService:
         source_id: str,
         db: Session,
         query: Optional[str] = None,
-        location: Optional[str] = None
+        location: Optional[str] = None,
+        resume_id: Optional[str] = None,
+        api_key: Optional[str] = None
     ) -> Dict[str, Any]:
         source = self.registry.get(source_id)
         if not source:
@@ -44,20 +90,46 @@ class JobIngestionService:
         # Dynamically fetch Candidate Profile & Preference for Title, Location & Skills
         search_query = query
         search_location = location
+        cand_profile = None
 
-        if not search_query or not search_location:
+        if resume_id:
+            cand_profile = db.query(CandidateProfile).filter(CandidateProfile.resume_id == resume_id).first()
+        if not cand_profile:
+            from app.models.resume import Resume
+            active_res = db.query(Resume).filter(Resume.is_active == True).order_by(Resume.uploaded_at.desc()).first()
+            if active_res:
+                cand_profile = db.query(CandidateProfile).filter(CandidateProfile.resume_id == active_res.id).first()
+        if not cand_profile:
             cand_profile = db.query(CandidateProfile).first()
+
+        # Resolve candidate-specific RapidAPI key if not explicitly passed
+        effective_api_key = api_key
+        if not effective_api_key and cand_profile and cand_profile.user_id:
+            from app.models.user import User
+            u_obj = db.query(User).filter(User.id == cand_profile.user_id).first()
+            if u_obj and u_obj.rapidapi_key:
+                effective_api_key = u_obj.rapidapi_key.strip()
+
+        cand_pref = None
+        if cand_profile:
+            cand_pref = db.query(JobPreference).filter(JobPreference.user_id == cand_profile.user_id).first()
+        if not cand_pref:
             cand_pref = db.query(JobPreference).first()
 
-            if cand_pref and cand_pref.target_roles:
+        if not search_query:
+            if cand_profile and cand_profile.skills:
+                # Combine primary role + top skills from resume
+                role_str = (cand_pref.target_roles[0] if cand_pref and cand_pref.target_roles else None) or (cand_profile.target_roles[0] if cand_profile.target_roles else "Full Stack Developer")
+                skills_combo = " ".join(cand_profile.skills[:3])
+                search_query = f"{role_str} {skills_combo}"
+            elif cand_pref and cand_pref.target_roles:
                 search_query = cand_pref.target_roles[0]
             elif cand_profile and cand_profile.target_roles:
                 search_query = cand_profile.target_roles[0]
-            elif cand_profile and cand_profile.skills:
-                search_query = f"{cand_profile.skills[0]} Developer"
             else:
-                search_query = "Software Engineer"
+                search_query = "Full Stack Developer React Node.js"
 
+        if not search_location:
             if cand_pref and cand_pref.preferred_locations:
                 search_location = cand_pref.preferred_locations[0]
             elif cand_profile and cand_profile.location:
@@ -65,13 +137,22 @@ class JobIngestionService:
             else:
                 search_location = "Bengaluru"
 
-        logger.info(f"Ingesting from '{source_id}' with strict Title/Skill='{search_query}', Location='{search_location}'...")
+        key_label = f" (using candidate personal RapidAPI key)" if effective_api_key else ""
+        logger.info(f"Ingesting from '{source_id}' with strict Title/Skills='{search_query}', Location='{search_location}'{key_label}...")
 
-        raw_jobs: List[NormalizedJob] = await source.search_jobs(
-            query=search_query,
-            location=search_location,
-            limit=50
-        )
+        try:
+            raw_jobs: List[NormalizedJob] = await source.search_jobs(
+                query=search_query,
+                location=search_location,
+                limit=50,
+                api_key=effective_api_key
+            )
+        except TypeError:
+            raw_jobs = await source.search_jobs(
+                query=search_query,
+                location=search_location,
+                limit=50
+            )
         
         fetched_count = len(raw_jobs)
         inserted_count = 0
@@ -102,11 +183,34 @@ class JobIngestionService:
                 skipped_count += 1
                 continue
 
+            # Strict Freshness Gatekeeper (Max 14 Days Old)
+            if raw_job.posted_at:
+                from datetime import datetime, timezone, timedelta
+                now = datetime.now(timezone.utc)
+                posted = raw_job.posted_at if raw_job.posted_at.tzinfo else raw_job.posted_at.replace(tzinfo=timezone.utc)
+                if (now - posted) > timedelta(days=14):
+                    skipped_count += 1
+                    continue
+
             cleaned_desc = clean_text_or_html(raw_job.description)
 
             salary_str = None
             if raw_job.salary_min or raw_job.salary_max:
                 salary_str = f"{raw_job.currency} {raw_job.salary_min or 0} - {raw_job.salary_max or 0}"
+
+            app_url = (raw_job.application_url or "").strip()
+            if not app_url or "example.com" in app_url or "mock" in app_url:
+                import re, urllib.parse
+                clean_t = re.sub(r'[\(\)\[\]/@#\$%]', ' ', raw_job.title or "Software Engineer").strip()
+                clean_c = re.sub(r'[\(\)\[\]/@#\$%]', ' ', raw_job.company or "Employer").strip()
+                clean_l = re.sub(r'[\(\)\[\]/@#\$%]', ' ', raw_job.location or "Bengaluru").strip()
+                
+                # Use exact quotes around company and title so Google Jobs never suggests unrelated senior roles
+                encoded_q = urllib.parse.quote(f'"{clean_c}" "{clean_t}" jobs {clean_l}')
+                app_url = f"https://www.google.com/search?q={encoded_q}&ibp=htl;jobs"
+
+            extracted = _extract_skills_from_description(raw_job.description or "", raw_job.title or "")
+            requirements = extracted if extracted else (raw_job.skills_required or [])
 
             job_model = Job(
                 source_id=raw_job.source_id,
@@ -118,8 +222,8 @@ class JobIngestionService:
                 job_type=raw_job.job_type or "FULL_TIME",
                 salary_range=salary_str,
                 description=cleaned_desc,
-                requirements=raw_job.skills_required or [],
-                url=raw_job.application_url,
+                requirements=requirements,
+                url=app_url,
                 content_hash=content_hash,
                 posted_at=raw_job.posted_at
             )
@@ -146,7 +250,10 @@ class JobIngestionService:
         self,
         db: Session,
         query: Optional[str] = None,
-        location: Optional[str] = None
+        location: Optional[str] = None,
+        resume_id: Optional[str] = None,
+        queries: Optional[List[Dict[str, Any]]] = None,
+        api_key: Optional[str] = None
     ) -> Dict[str, Any]:
         results = []
         total_fetched = 0
@@ -154,9 +261,33 @@ class JobIngestionService:
         total_skipped = 0
 
         active_sources = self.registry.get_all()
-        for source_id, source in active_sources.items():
+
+        # Build candidate skill queries from query matrix or fallback
+        candidate_queries = []
+        if queries:
+            for q_item in queries[:4]:
+                q_text = q_item.get("clean_query") or q_item.get("query")
+                q_loc = q_item.get("location") or location
+                if q_text:
+                    candidate_queries.append((q_text, q_loc))
+        elif query:
+            candidate_queries.append((query, location))
+        else:
+            candidate_queries.append((None, location))
+
+        source_items = list(active_sources.items())
+        for idx, (source_id, source) in enumerate(source_items):
+            # Rotate across skill clusters so every core stack from resume is searched
+            q_text, q_loc = candidate_queries[idx % len(candidate_queries)]
             try:
-                res = await self.ingest_from_source(source_id, db, query=query, location=location)
+                res = await self.ingest_from_source(
+                    source_id=source_id,
+                    db=db,
+                    query=q_text,
+                    location=q_loc,
+                    resume_id=resume_id,
+                    api_key=api_key
+                )
                 results.append(res)
                 total_fetched += res["fetched"]
                 total_inserted += res["inserted"]

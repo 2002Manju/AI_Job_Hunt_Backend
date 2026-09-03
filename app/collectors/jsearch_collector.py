@@ -1,4 +1,4 @@
-﻿import httpx
+import httpx
 import hashlib
 import logging
 from typing import List, Optional
@@ -48,13 +48,13 @@ class JSearchCollector(AbstractJobSource):
             return "INTERNSHIP"
         return "MID_LEVEL"
 
-    async def search_jobs(self, query: Optional[str] = None, location: Optional[str] = None, limit: int = 20) -> List[NormalizedJob]:
-        api_key = settings.RAPIDAPI_KEY
-        if not api_key:
-            logger.error("RAPIDAPI_KEY not set. JSearch collector disabled.")
+    async def search_jobs(self, query: Optional[str] = None, location: Optional[str] = None, limit: int = 20, api_key: Optional[str] = None) -> List[NormalizedJob]:
+        effective_key = api_key or settings.RAPIDAPI_KEY
+        if not effective_key:
+            logger.error("RapidAPI key not set. JSearch collector disabled.")
             return []
 
-        headers = {"X-RapidAPI-Host": "jsearch.p.rapidapi.com", "X-RapidAPI-Key": api_key}
+        headers = {"X-RapidAPI-Host": "jsearch.p.rapidapi.com", "X-RapidAPI-Key": effective_key}
         results: List[NormalizedJob] = []
         search_query = query or "Software Developer"
         search_location = location or "India"

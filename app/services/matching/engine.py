@@ -77,13 +77,9 @@ class MatchingEngine:
                 continue
 
             # Stage 2: Deterministic Scoring Formula
-            breakdown, matched_skills, missing_skills, classification, recommendation = (
+            breakdown, matched_skills, missing_skills, classification, recommendation, fit_reason = (
                 deterministic_scorer.calculate_score(profile, preference, job)
             )
-
-            fit_reason = f"Fits {profile.target_roles[0] if profile.target_roles else 'target role'} profile with {len(matched_skills)} matched core technical skills in {job.location}."
-            if matched_skills:
-                fit_reason = f"Strong match for {', '.join(matched_skills[:3])} in {job.location}."
 
             # Stage 3: Upsert into job_matches table
             existing_match = db.query(JobMatch).filter(

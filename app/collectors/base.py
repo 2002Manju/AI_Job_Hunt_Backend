@@ -17,7 +17,7 @@ class AbstractJobSource(ABC):
 
     @abstractmethod
     async def search_jobs(
-        self, query: Optional[str] = None, location: Optional[str] = None, limit: int = 20
+        self, query: Optional[str] = None, location: Optional[str] = None, limit: int = 20, api_key: Optional[str] = None
     ) -> List[NormalizedJob]:
         """Search and return normalized job listings from the source"""
         pass

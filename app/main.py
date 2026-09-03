@@ -67,6 +67,43 @@ def root():
         "health": f"{settings.API_V1_STR}/health"
     }
 
+async def background_3x_scheduler():
+    """Runs automated job hunt agent at 08:00 AM, 14:00 PM, and 21:00 PM IST daily."""
+    import asyncio
+    from datetime import datetime
+    logger.info("Started 3x-Daily Autonomous Job Hunt Scheduler (08:00, 14:00, 21:00 IST).")
+    last_run_slot = None
+
+    while True:
+        try:
+            now = datetime.now()
+            current_time_str = now.strftime("%H:%M")
+            
+            if current_time_str in ["08:00", "14:00", "21:00"] and last_run_slot != current_time_str:
+                last_run_slot = current_time_str
+                logger.info(f"Triggering scheduled 3x daily job hunt agent run for slot {current_time_str}...")
+                from app.core.database import SessionLocal
+                from app.agents.job_hunt_agent import job_hunt_agent
+                db = SessionLocal()
+                try:
+                    await job_hunt_agent.run_daily_job_hunt(db=db)
+                except Exception as ex:
+                    logger.error(f"Scheduled agent run error: {ex}")
+                finally:
+                    db.close()
+            elif current_time_str not in ["08:00", "14:00", "21:00"]:
+                last_run_slot = None
+
+        except Exception as e:
+            logger.error(f"Background scheduler error: {e}")
+
+        await asyncio.sleep(45)
+
+@app.on_event("startup")
+async def startup_event():
+    import asyncio
+    asyncio.create_task(background_3x_scheduler())
+
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run("app.main:app", host=settings.HOST, port=settings.PORT, reload=settings.DEBUG)

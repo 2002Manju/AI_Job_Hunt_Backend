@@ -1,11 +1,16 @@
+import re
 from typing import List, Dict, Any, Tuple, Optional
 from app.models.candidate_profile import CandidateProfile
 from app.models.job_preference import JobPreference
 from app.models.job import Job
 from app.schemas.job_match import ScoreBreakdown
+from app.services.matching.skill_normalizer import match_skills_fuzzy, calculate_bm25_relevance, normalize_skill_set
+from app.services.matching.vector_similarity import cosine_similarity
+from app.services.role_synonym_registry import get_role_synonyms, roles_are_synonymous
 
 class DeterministicScorer:
-    """Computes deterministic match scores (0-100%) according to AGENTS.md rules:
+    """
+    Improved Deterministic Match Scorer (0-100%) per AGENTS.md rules:
     - Technical Skill Match: 30%
     - Role Match: 20%
     - Experience Match: 20%
@@ -13,6 +18,12 @@ class DeterministicScorer:
     - Location Match: 10%
     - Domain Match: 5%
     - Education Match: 5%
+
+    Enhancements:
+    - Role Synonym Registry for semantic role expansion
+    - Location Precision Tiers (Bengaluru > India Remote > Pan India)
+    - Specific AI reasoning mentioning actual matched skill names
+    - Company Blacklist disqualification / Priority Company bonus
     """
 
     def calculate_score(
@@ -20,49 +31,93 @@ class DeterministicScorer:
         profile: CandidateProfile,
         preference: Optional[JobPreference],
         job: Job
-    ) -> Tuple[ScoreBreakdown, List[str], List[str], str, str]:
-        
-        # 1. Strict India Location Verification
-        india_keywords = ["bengaluru", "bangalore", "india", "hyderabad", "pune", "gurgaon", "noida", "mumbai", "delhi", "chennai"]
+    ) -> Tuple[ScoreBreakdown, List[str], List[str], str, str, str]:
+
+        job_title_lower = (job.title or "").lower()
+        job_company_lower = (job.company or "").lower()
         job_loc_lower = (job.location or "").lower()
 
-        is_india_location = any(ik in job_loc_lower for ik in india_keywords)
+        # --- COMPANY BLACKLIST CHECK ---
+        excluded_companies = (preference.excluded_companies if preference and preference.excluded_companies else [])
+        is_blacklisted = any(exc.lower().strip() in job_company_lower for exc in excluded_companies if exc)
+        if is_blacklisted:
+            breakdown = ScoreBreakdown(
+                technical_skill_score=0.0, role_score=0.0, experience_score=0.0,
+                seniority_score=0.0, location_score=0.0, domain_score=0.0,
+                education_score=0.0, total_score=0
+            )
+            return breakdown, [], [], "POOR", "SKIP", "Company is blacklisted."
 
-        # Non-engineering / unrelated title penalty keywords
+        # --- Non-engineering / unrelated title penalty keywords ---
         unrelated_titles = [
-            "assistant", "sales", "desk", "support", "copywriter", "writer", "designer",
-            "recruiter", "hr", "marketing", "accountant", "deduplication", "data labeling",
-            "receptionist", "medical", "field engineering manager", "customer service"
+            "telecaller", "tele-caller", "tele calling", "telecalling", "sales", "sales executive",
+            "field sales", "bpo", "call center", "voice process", "non voice", "telemarketing",
+            "insurance agent", "insurance advisor", "bde", "business development executive",
+            "receptionist", "data entry", "delivery boy", "promoter", "collection executive",
+            "assistant", "desk", "support", "copywriter", "accountant"
         ]
-        job_title_lower = (job.title or "").lower()
         is_unrelated_role = any(kw in job_title_lower for kw in unrelated_titles)
 
-        # Technical Skill Match (30%)
-        candidate_skills = set(s.lower().strip() for s in (profile.skills or []))
-        job_skills = set(s.lower().strip() for s in (job.requirements or []))
-        
-        matched_skills_set = candidate_skills.intersection(job_skills)
-        missing_skills_set = job_skills.difference(candidate_skills)
-        
-        matched_skills = [s.title() for s in matched_skills_set]
-        missing_skills = [s.title() for s in missing_skills_set]
+        # --- LOCATION PRECISION TIERS (10%) ---
+        bengaluru_keywords = ["bengaluru", "bangalore"]
+        india_remote_keywords = ["india remote", "remote india", "work from home", "wfh", "pan india"]
+        india_keywords = ["india", "hyderabad", "pune", "gurgaon", "gurugram", "noida", "mumbai", "delhi", "chennai", "kolkata", "ahmedabad"]
+
+        if any(k in job_loc_lower for k in bengaluru_keywords):
+            loc_score = 10.0
+            is_india_location = True
+        elif any(k in job_loc_lower for k in india_remote_keywords):
+            loc_score = 8.0
+            is_india_location = True
+        elif any(k in job_loc_lower for k in india_keywords):
+            loc_score = 5.0
+            is_india_location = True
+        else:
+            loc_score = 0.0
+            is_india_location = False
+
+        # --- Layer 1: Vector Semantic Similarity ---
+        cand_embedding = getattr(profile, "vector_embedding", None)
+        job_embedding = getattr(job, "vector_embedding", None)
+        vector_sim = cosine_similarity(cand_embedding, job_embedding) if (cand_embedding and job_embedding) else None
+
+        # --- Layer 2: Technical Skill Match (30%) ---
+        candidate_skills = profile.skills or []
+        job_skills = job.requirements or []
 
         if job_skills:
-            skill_ratio = len(matched_skills_set) / len(job_skills)
+            matched_skills, missing_skills, skill_ratio = match_skills_fuzzy(candidate_skills, job_skills)
         else:
-            desc_lower = (job.description or "").lower()
-            found = [s for s in candidate_skills if s in desc_lower]
-            skill_ratio = len(found) / max(1, len(candidate_skills)) if candidate_skills else 0.0
-            matched_skills = [s.title() for s in found[:5]]
+            desc_text_for_skills = (job.title or "") + " " + (job.description or "")
+            bm25_score = calculate_bm25_relevance(candidate_skills, desc_text_for_skills)
+            cand_norm = normalize_skill_set(candidate_skills)
+            found_in_desc = [s.title() for s in candidate_skills if s.lower() in desc_text_for_skills.lower()]
+            matched_skills = found_in_desc[:5]
+            missing_skills = []
+            desc_match_ratio = max(bm25_score, len(found_in_desc) / max(1, len(cand_norm))) if cand_norm else 0.0
+            skill_ratio = min(1.0, desc_match_ratio)
 
-        tech_skill_score = round(skill_ratio * 30.0, 1)
+        if vector_sim is not None and vector_sim > 0.0:
+            effective_skill_ratio = (0.8 * skill_ratio) + (0.2 * vector_sim)
+        else:
+            effective_skill_ratio = skill_ratio
 
-        # Role Match (20%)
+        tech_skill_score = round(effective_skill_ratio * 30.0, 1)
+
+        # --- Role Match (20%) using Role Synonym Registry ---
         target_roles = (preference.target_roles if preference and preference.target_roles else profile.target_roles) or ["Software Engineer"]
         alt_titles = (preference.alternative_titles if preference else []) or []
-        all_roles = set(r.lower() for r in target_roles + alt_titles)
+        all_roles = list(set(target_roles + alt_titles))
 
-        role_match_found = any(r in job_title_lower or job_title_lower in r for r in all_roles if r)
+        # Expand each target role with all synonyms
+        expanded_role_set = set()
+        for r in all_roles:
+            expanded_role_set.update(get_role_synonyms(r))
+
+        role_match_found = any(
+            (r in job_title_lower or job_title_lower in r or roles_are_synonymous(r, job_title_lower))
+            for r in expanded_role_set if r
+        )
 
         if role_match_found:
             role_score = 20.0
@@ -71,37 +126,75 @@ class DeterministicScorer:
         else:
             role_score = 5.0
 
-        # Experience Match (20%)
-        cand_exp = len(profile.experience or []) * 2.0 if profile.experience else 3.0
-        exp_score = 20.0
-        if "senior" in job_title_lower and cand_exp < 3:
-            exp_score = 10.0
-        elif "lead" in job_title_lower and cand_exp < 5:
-            exp_score = 8.0
-        elif "junior" in job_title_lower and cand_exp > 5:
-            exp_score = 15.0
+        # --- Experience Match (20%) & Seniority Gatekeeper ---
+        cand_exp = profile.total_experience_years if (profile.total_experience_years is not None and profile.total_experience_years >= 0) else 1.0
 
-        # Seniority Match (10%)
-        seniority_score = 10.0
+        senior_title_keywords = ["senior", "sr.", "sr ", "lead", "staff", "principal", "architect", "manager", "head", "director", "vp"]
+        is_senior_job_title = any(kw in job_title_lower for kw in senior_title_keywords)
 
-        # Location Match (10%)
-        loc_score = 10.0 if is_india_location else 0.0
+        desc_text = (job.title or "") + " " + (job.description or "") + " " + (job.url or "")
+        exp_matches = re.findall(r'(\d+)\s*(?:-|to)\s*(\d+)\s*(?:years?|yrs?)', desc_text.lower())
+        if not exp_matches:
+            exp_matches = re.findall(r'(\d+)\s*\+?\s*(?:years?|yrs?)', desc_text.lower())
 
-        # Domain Match (5%)
+        job_min_exp = 0.0
+        if exp_matches:
+            try:
+                mins = [float(m[0]) for m in exp_matches if m[0]]
+                if mins:
+                    job_min_exp = min(mins)
+            except Exception:
+                job_min_exp = 0.0
+
+        is_experience_mismatch = (
+            (cand_exp < 3.0 and is_senior_job_title) or
+            (job_min_exp >= 2.5 and cand_exp < 1.5) or
+            (job_min_exp >= cand_exp + 1.5)
+        )
+
+        if is_experience_mismatch:
+            exp_score = 0.0
+            seniority_score = 0.0
+        else:
+            exp_score = 20.0
+            seniority_score = 10.0
+
+        # --- Domain Match (5%) ---
         domain_score = 0.0 if is_unrelated_role else 5.0
 
-        # Education Match (5%)
+        # --- Education Evaluation (5%) ---
         education_score = 5.0
+        cand_edu = profile.education or []
+        desc_lower = desc_text.lower()
+        degree_keywords = ["b.tech", "b.e", "btech", "be", "m.tech", "mtech", "mca", "b.s", "bs", "m.s", "ms", "bachelor", "master", "phd"]
+        jd_requires_degree = any(dk in desc_lower for dk in degree_keywords)
+        if jd_requires_degree and cand_edu:
+            cand_edu_text = " ".join([str(e).lower() for e in cand_edu])
+            has_degree_match = any(dk in cand_edu_text for dk in degree_keywords)
+            education_score = 5.0 if has_degree_match else 3.0
+        elif cand_edu:
+            education_score = 5.0
+        else:
+            education_score = 4.0
 
-        # DISQUALIFICATION CHECKS: Force 0 score for non-India jobs OR 0 skill match OR unrelated non-tech titles
-        if not is_india_location or is_unrelated_role or (len(matched_skills_set) == 0 and not role_match_found):
+        # --- DISQUALIFICATION CHECK ---
+        if not is_india_location or is_unrelated_role or is_experience_mismatch or (len(matched_skills) == 0 and not role_match_found):
             total = 0
             classification = "POOR"
             recommendation = "SKIP"
+            exp_score = 0.0
+            seniority_score = 0.0
         else:
             total = int(round(
                 tech_skill_score + role_score + exp_score + seniority_score + loc_score + domain_score + education_score
             ))
+
+            # Priority Company bonus (+5) — bump up dream companies
+            priority_companies = getattr(preference, "priority_companies", []) or []
+            is_priority = any(pc.lower().strip() in job_company_lower for pc in priority_companies if pc)
+            if is_priority:
+                total = min(100, total + 5)
+
             total = max(0, min(100, total))
 
             if total >= 85:
@@ -120,6 +213,20 @@ class DeterministicScorer:
                 classification = "POOR"
                 recommendation = "SKIP"
 
+        # --- SPECIFIC AI REASONING (not generic) ---
+        if matched_skills:
+            skills_mentioned = ", ".join(matched_skills[:4])
+            loc_label = job.location or "India"
+            reasoning = f"Strong match for {skills_mentioned} in {loc_label}."
+        elif role_match_found:
+            reasoning = f"Role title matches target profile for {job.title} in {job.location or 'India'}."
+        elif is_experience_mismatch:
+            reasoning = f"Experience mismatch: requires {job_min_exp:.0f}+ yrs, candidate has {cand_exp:.1f} yrs."
+        elif not is_india_location:
+            reasoning = f"Location mismatch: job is in {job.location or 'unknown'}, candidate targets India."
+        else:
+            reasoning = f"Partial match for {job.title} at {job.company}."
+
         breakdown = ScoreBreakdown(
             technical_skill_score=tech_skill_score,
             role_score=role_score,
@@ -131,6 +238,6 @@ class DeterministicScorer:
             total_score=total
         )
 
-        return breakdown, matched_skills, missing_skills, classification, recommendation
+        return breakdown, matched_skills, missing_skills, classification, recommendation, reasoning
 
 deterministic_scorer = DeterministicScorer()

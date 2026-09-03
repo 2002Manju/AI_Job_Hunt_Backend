@@ -15,6 +15,10 @@ ENV/
 *.db
 *.sqlite3
 
+# User Uploads
+uploads/
+*.pdf
+
 # IDE
 .vscode/
 .idea/

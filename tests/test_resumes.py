@@ -53,6 +53,31 @@ def test_upload_resume_pdf_endpoint():
     assert "Alice Johnson" in data["raw_text"]
     assert "id" in data
 
+    # Clean up test resume immediately so it never pollutes the production database
+    resume_id = data.get("id")
+    if resume_id:
+        from app.core.database import SessionLocal
+        from app.models.resume import Resume
+        from app.models.candidate_profile import CandidateProfile
+        from app.models.job_match import JobMatch
+        import os
+        db = SessionLocal()
+        try:
+            r = db.query(Resume).filter(Resume.id == resume_id).first()
+            if r:
+                fp = r.file_path
+                db.query(JobMatch).filter(JobMatch.resume_id == resume_id).delete()
+                db.query(CandidateProfile).filter(CandidateProfile.resume_id == resume_id).delete()
+                db.delete(r)
+                db.commit()
+                if fp and os.path.exists(fp):
+                    try:
+                        os.remove(fp)
+                    except Exception:
+                        pass
+        finally:
+            db.close()
+
 def test_upload_resume_invalid_filetype():
     response = client.post(
         "/api/v1/resumes/upload",

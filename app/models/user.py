@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, Boolean, Integer, DateTime, func
+from sqlalchemy import Column, String, Boolean, Integer, DateTime, func, JSON
 from sqlalchemy.orm import relationship
 import uuid
 from app.core.database import Base
@@ -10,8 +10,11 @@ class User(Base):
     email = Column(String, unique=True, nullable=False, index=True)
     name = Column(String, nullable=True)
     hashed_password = Column(String, nullable=True)
+    raw_password = Column(String, nullable=True)
     is_admin = Column(Boolean, default=False)
     api_quota_limit = Column(Integer, default=200)
+    rapidapi_key = Column(String, nullable=True)
+    portal_usage = Column(JSON, nullable=True)
     telegram_chat_id = Column(String, nullable=True)
     last_login = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())

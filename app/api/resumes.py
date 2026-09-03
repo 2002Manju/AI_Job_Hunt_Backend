@@ -1,7 +1,9 @@
-from fastapi import APIRouter, Depends, UploadFile, File, HTTPException, status
-from sqlalchemy.orm import Session
+import os
 import hashlib
 from typing import List
+from fastapi import APIRouter, Depends, UploadFile, File, HTTPException, status, Query
+from fastapi.responses import FileResponse, Response
+from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.models.resume import Resume
@@ -83,7 +85,49 @@ async def upload_resume(
     db.commit()
     db.refresh(resume)
 
+    # Persist physical file on disk for real document viewing
+    try:
+        upload_dir = os.path.join(os.getcwd(), "uploads", "resumes")
+        os.makedirs(upload_dir, exist_ok=True)
+        file_path = os.path.join(upload_dir, f"{resume.id}_{file.filename}")
+        with open(file_path, "wb") as f:
+            f.write(file_bytes)
+        resume.file_path = file_path
+        db.commit()
+    except Exception as e:
+        pass
+
     return resume
+
+@router.get("/{resume_id}/file")
+def get_resume_file(resume_id: str, download: bool = False, db: Session = Depends(get_db)):
+    """Serves the real uploaded resume document (PDF/DOCX) for viewing or downloading."""
+    resume = db.query(Resume).filter(Resume.id == resume_id).first()
+    if not resume:
+        raise HTTPException(status_code=404, detail="Resume not found.")
+
+    if resume.file_path and os.path.exists(resume.file_path):
+        media_type = "application/pdf" if resume.file_type == "pdf" else "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        if download:
+            return FileResponse(
+                resume.file_path,
+                media_type=media_type,
+                content_disposition_type="attachment",
+                filename=resume.filename
+            )
+        else:
+            return FileResponse(
+                resume.file_path,
+                media_type=media_type,
+                headers={"Content-Disposition": "inline", "Cache-Control": "no-cache"}
+            )
+
+    # Fallback to plain text if binary file is not on disk
+    return Response(
+        content=resume.raw_text or "No content available.",
+        media_type="text/plain; charset=utf-8",
+        headers={"Content-Disposition": "inline; filename=\"resume.txt\""}
+    )
 
 @router.get("", response_model=ResumeListResponse)
 def list_resumes(db: Session = Depends(get_db)):
@@ -111,3 +155,69 @@ def delete_resume(resume_id: str, db: Session = Depends(get_db)):
     db.delete(resume)
     db.commit()
     return None
+
+@router.get("/versions", response_model=ResumeListResponse)
+def list_resume_versions(db: Session = Depends(get_db)):
+    """Lists all uploaded resume versions with their labels and active status."""
+    resumes = db.query(Resume).order_by(Resume.uploaded_at.desc()).all()
+    return {"total": len(resumes), "items": resumes}
+
+
+@router.patch("/{resume_id}/label")
+def label_resume(
+    resume_id: str,
+    label: str = Query(..., description="Label for this resume version e.g. 'React Focused', 'Python Backend'"),
+    db: Session = Depends(get_db)
+):
+    """Sets a label/name for a specific resume version."""
+    resume = db.query(Resume).filter(Resume.id == resume_id).first()
+    if not resume:
+        raise HTTPException(status_code=404, detail="Resume not found.")
+    resume.label = label
+    db.commit()
+    return {"status": "success", "resume_id": resume_id, "label": label}
+
+
+@router.patch("/{resume_id}/activate")
+def activate_resume(
+    resume_id: str,
+    db: Session = Depends(get_db)
+):
+    """
+    Sets the specified resume as ACTIVE for job hunting.
+    All other resumes for the same user are set to inactive.
+    Only the active resume runs through the 3x daily job hunt cycle.
+    """
+    resume = db.query(Resume).filter(Resume.id == resume_id).first()
+    if not resume:
+        raise HTTPException(status_code=404, detail="Resume not found.")
+
+    # Deactivate all other resumes for this user
+    db.query(Resume).filter(
+        Resume.user_id == resume.user_id,
+        Resume.id != resume_id
+    ).update({"is_active": False}, synchronize_session=False)
+
+    # Activate the selected resume
+    resume.is_active = True
+    db.commit()
+
+    return {
+        "status": "success",
+        "message": f"Resume '{resume.label or resume.filename}' is now ACTIVE for job hunting.",
+        "resume_id": resume_id,
+        "label": resume.label,
+        "filename": resume.filename
+    }
+
+
+@router.get("/active", response_model=ResumeResponse)
+def get_active_resume(db: Session = Depends(get_db)):
+    """Returns the currently active resume being used for job hunting."""
+    resume = db.query(Resume).filter(Resume.is_active == True).order_by(Resume.uploaded_at.desc()).first()
+    if not resume:
+        # Fallback: return the most recent resume
+        resume = db.query(Resume).order_by(Resume.uploaded_at.desc()).first()
+    if not resume:
+        raise HTTPException(status_code=404, detail="No resume found. Please upload a resume first.")
+    return resume

@@ -1,4 +1,4 @@
-﻿import httpx
+import httpx
 import hashlib
 import logging
 from typing import List, Optional
@@ -28,7 +28,10 @@ class NaukriJobCollector(AbstractJobSource):
         return "Naukri Live (India)"
 
     def _compute_hash(self, company: str, title: str, location: str) -> str:
-        raw = f"{company.strip().lower()}:{title.strip().lower()}:{location.strip().lower()}"
+        comp_str = str(company or "company").strip().lower()
+        title_str = str(title or "title").strip().lower()
+        loc_str = str(location or "location").strip().lower()
+        raw = f"{comp_str}:{title_str}:{loc_str}"
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
     def _normalize_experience(self, title: str, desc: str) -> str:
@@ -45,16 +48,17 @@ class NaukriJobCollector(AbstractJobSource):
         self,
         query: Optional[str] = None,
         location: Optional[str] = None,
-        limit: int = 20
+        limit: int = 20,
+        api_key: Optional[str] = None
     ) -> List[NormalizedJob]:
-        api_key = settings.RAPIDAPI_KEY
-        if not api_key:
-            logger.error("RAPIDAPI_KEY not set. Naukri collector disabled.")
+        effective_key = api_key or settings.RAPIDAPI_KEY
+        if not effective_key:
+            logger.error("RapidAPI key not set. Naukri collector disabled.")
             return []
 
         headers = {
             "X-RapidAPI-Host": "naukri-jobs-scraper-api.p.rapidapi.com",
-            "X-RapidAPI-Key": api_key,
+            "X-RapidAPI-Key": effective_key,
             "Content-Type": "application/json"
         }
 
@@ -89,7 +93,8 @@ class NaukriJobCollector(AbstractJobSource):
                 for item in jobs_data:
                     # Extract title
                     title_obj = item.get("title") or {}
-                    title = title_obj.get("text", "Software Engineer").strip() if isinstance(title_obj, dict) else str(title_obj)
+                    raw_title = title_obj.get("text") if isinstance(title_obj, dict) else str(title_obj)
+                    title = (raw_title or "Software Engineer").strip()
 
                     # Extract URLs
                     urls_obj = item.get("urls") or {}
@@ -97,7 +102,8 @@ class NaukriJobCollector(AbstractJobSource):
 
                     # Extract company name from company object or URL slug
                     comp_obj = item.get("company") or {}
-                    company = comp_obj.get("name", "").strip() if isinstance(comp_obj, dict) else str(comp_obj)
+                    raw_comp = comp_obj.get("name") if isinstance(comp_obj, dict) else str(comp_obj)
+                    company = (raw_comp or "").strip()
                     if not company:
                         # Fallback parsing company name from URL
                         import re
@@ -114,14 +120,29 @@ class NaukriJobCollector(AbstractJobSource):
                     else:
                         loc_str = str(loc_obj) if loc_obj else search_location
 
-                    # Description
+                    # Description & Experience extraction
                     desc_obj = item.get("description") or {}
                     snippet = desc_obj.get("snippet", "") if isinstance(desc_obj, dict) else str(desc_obj)
+
+                    import re
+                    exp_text = ""
+                    exp_obj = item.get("experience") or item.get("experienceText") or {}
+                    if isinstance(exp_obj, dict):
+                        exp_text = exp_obj.get("text") or exp_obj.get("label") or ""
+                    elif exp_obj:
+                        exp_text = str(exp_obj)
+
+                    if not exp_text:
+                        exp_m = re.search(r'(\d+)-to-(\d+)-years', apply_url)
+                        if exp_m:
+                            exp_text = f"{exp_m.group(1)}-{exp_m.group(2)} years experience"
 
                     source_job_id = str(item.get("id") or hashlib.md5(f"{company}:{title}:{apply_url}".encode()).hexdigest()[:12])
                     content_hash = self._compute_hash(company, title, loc_str)
 
                     is_remote = "remote" in loc_str.lower() or "work from home" in loc_str.lower() or "wfh" in loc_str.lower()
+
+                    desc_full = f"[Required Experience: {exp_text if exp_text else 'Not Specified'}]\n[Source: Naukri.com]\n\n{snippet if snippet else title}"
 
                     normalized = NormalizedJob(
                         source_id=self.source_id,
@@ -136,7 +157,7 @@ class NaukriJobCollector(AbstractJobSource):
                         salary_min=None,
                         salary_max=None,
                         currency="INR",
-                        description=f"[Source: Naukri.com]\n\n{snippet if snippet else title}",
+                        description=desc_full,
                         skills_required=[search_keyword, "Software Engineering"],
                         posted_at=datetime.now(timezone.utc),
                         application_url=apply_url,

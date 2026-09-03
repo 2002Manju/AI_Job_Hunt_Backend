@@ -1,4 +1,4 @@
-﻿from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 from typing import Optional, List
 import math
@@ -31,6 +31,48 @@ async def sync_jobs_now(
     
     result = await job_ingestion_service.ingest_all(db, query=query, location=location)
     return result
+
+@router.get("/click/{job_id}")
+def track_job_click(
+    job_id: str,
+    user_id: Optional[str] = Query(default=None),
+    db: Session = Depends(get_db)
+):
+    """
+    Logs candidate click event in database (updating status to 'clicked' / 'opened')
+    and redirects user seamlessly to the official employer apply URL.
+    """
+    from fastapi.responses import RedirectResponse
+    from datetime import datetime, timezone
+    from app.models.saved_job import SavedJob
+    from app.models.notification import Notification
+
+    job = db.query(Job).filter(Job.id == job_id).first()
+    if not job:
+        raise HTTPException(status_code=404, detail="Job listing not found.")
+
+    if user_id:
+        # Update or create click tracking record in SavedJob
+        saved = db.query(SavedJob).filter(SavedJob.user_id == user_id, SavedJob.job_id == job_id).first()
+        if saved:
+            saved.status = "clicked"
+        else:
+            db.add(SavedJob(
+                user_id=user_id,
+                job_id=job_id,
+                status="clicked"
+            ))
+
+        # Log click status in Notification table
+        notif = db.query(Notification).filter(Notification.user_id == user_id, Notification.job_id == job_id).first()
+        if notif:
+            notif.status = "clicked"
+
+        db.commit()
+
+    # Seamless redirect to target application URL
+    target_url = job.url or f"https://www.google.com/search?q={job.company}+{job.title}+jobs+{job.location}"
+    return RedirectResponse(url=target_url, status_code=307)
 
 @router.get("", response_model=JobListResponse)
 def list_jobs(
@@ -110,3 +152,65 @@ def get_job_by_id(job_id: str, db: Session = Depends(get_db)):
         application_url=job.url or "https://example.com/apply",
         content_hash=job.content_hash
     )
+
+@router.post("/{job_id}/cover-letter")
+async def generate_cover_letter(
+    job_id: str,
+    user_id: Optional[str] = Query(default=None),
+    send_telegram: bool = Query(default=True),
+    db: Session = Depends(get_db)
+):
+    """
+    Generates a tailored AI cover letter for a job and optionally sends it to Telegram.
+    """
+    from app.models.job_match import JobMatch
+    from app.models.candidate_profile import CandidateProfile
+    from app.models.resume import Resume
+    from app.services.cover_letter_service import cover_letter_service
+    from app.services.telegram_service import telegram_service
+
+    job = db.query(Job).filter(Job.id == job_id).first()
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found.")
+
+    match = None
+    profile = None
+    resume = None
+
+    if user_id:
+        from app.models.user import User
+        user = db.query(User).filter(User.id == user_id).first()
+        if user:
+            resume = db.query(Resume).filter(Resume.user_id == user.id).first()
+            if resume:
+                profile = db.query(CandidateProfile).filter(CandidateProfile.resume_id == resume.id).first()
+                match = db.query(JobMatch).filter(JobMatch.resume_id == resume.id, JobMatch.job_id == job_id).first()
+
+    if not profile or not resume:
+        raise HTTPException(status_code=404, detail="Candidate profile not found. Please upload a resume first.")
+
+    if not match:
+        # Create a minimal match stub
+        from app.models.job_match import JobMatch as JM
+        match = JM(resume_id=resume.id, job_id=job_id, overall_score=75.0, matched_skills=[], missing_skills=[])
+
+    cover_letter = await cover_letter_service.generate(
+        resume=resume, profile=profile, job=job, match=match, db=db
+    )
+
+    if not cover_letter:
+        raise HTTPException(status_code=500, detail="Cover letter generation failed. Please try again.")
+
+    if send_telegram and user_id:
+        await telegram_service.send_cover_letter(
+            user_id=user_id, job=job, cover_letter_text=cover_letter, db=db
+        )
+
+    return {
+        "status": "success",
+        "job_id": job_id,
+        "company": job.company,
+        "title": job.title,
+        "cover_letter": cover_letter,
+        "sent_to_telegram": send_telegram
+    }

@@ -49,8 +49,12 @@ def get_dashboard_stats(
     # Portal breakdown counts (global pool)
     naukri_count = db.query(Job).filter(Job.source_id.ilike("%naukri%")).count()
     linkedin_count = db.query(Job).filter(Job.source_id.ilike("%linkedin%")).count()
-    indeed_count = db.query(Job).filter(Job.source_id.ilike("%indeed%")).count()
+    indeed_count = db.query(Job).filter(Job.source_id.ilike("%indeed%") | Job.source_id.ilike("%jsearch%")).count()
+    greenhouse_count = db.query(Job).filter(Job.source_id.ilike("%greenhouse%")).count()
+    lever_count = db.query(Job).filter(Job.source_id.ilike("%lever%")).count()
+    wellfound_count = db.query(Job).filter(Job.source_id.ilike("%wellfound%")).count()
     foundit_count = db.query(Job).filter(Job.source_id.ilike("%foundit%")).count()
+    direct_count = db.query(Job).filter(Job.source_id.ilike("%bengaluru%") | Job.source_id.ilike("%direct%")).count()
 
     active_sources = job_source_registry.list_sources()
 
@@ -76,7 +80,11 @@ def get_dashboard_stats(
                 "naukri": naukri_count,
                 "linkedin": linkedin_count,
                 "indeed": indeed_count,
-                "foundit": foundit_count
+                "greenhouse": greenhouse_count,
+                "lever": lever_count,
+                "wellfound": wellfound_count,
+                "foundit": foundit_count,
+                "direct": direct_count
             }
         })
 
@@ -119,8 +127,23 @@ def get_dashboard_stats(
         "total_applications": total_applications
     }
 
-    used_requests = total_jobs * 2
-    limit_requests = 200
+    user = db.query(User).filter(User.id == target_user_id).first()
+    raw_usage = (user.portal_usage if user and isinstance(user.portal_usage, dict) else {})
+    wellfound_count = db.query(Job).filter(Job.source_id.ilike("%wellfound%")).count()
+    jsearch_used = raw_usage.get("jsearch", min(200, total_jobs * 2))
+    naukri_used = raw_usage.get("naukri", min(50, naukri_count))
+    linkedin_used = raw_usage.get("linkedin", min(20, linkedin_count))
+    wellfound_used = raw_usage.get("wellfound", wellfound_count)
+
+    portal_usage_data = {
+        "jsearch": {"name": "JSearch API (Google / Indeed)", "used": jsearch_used, "limit": 200, "free_quota": "200 calls/mo"},
+        "naukri": {"name": "Naukri Jobs Scraper API", "used": naukri_used, "limit": 50, "free_quota": "50 calls/mo"},
+        "linkedin": {"name": "LinkedIn Job Search API", "used": linkedin_used, "limit": 20, "free_quota": "20 calls/mo"},
+        "wellfound": {"name": "Wellfound & Career Pages", "used": wellfound_used, "limit": 9999, "free_quota": "Unlimited Free"}
+    }
+
+    used_requests = jsearch_used + naukri_used + linkedin_used
+    limit_requests = 270
     remaining_requests = max(0, limit_requests - used_requests)
 
     return {
@@ -134,16 +157,23 @@ def get_dashboard_stats(
             "naukri": naukri_count,
             "linkedin": linkedin_count,
             "indeed": indeed_count,
-            "foundit": foundit_count
+            "greenhouse": greenhouse_count,
+            "lever": lever_count,
+            "wellfound": wellfound_count,
+            "foundit": foundit_count,
+            "direct": direct_count
         },
+        "portal_usage": portal_usage_data,
         "api_usage": {
             "rapidapi_calls_used": used_requests,
             "rapidapi_limit": limit_requests,
             "rapidapi_remaining": remaining_requests,
-            "naukri_api_calls": naukri_count,
-            "linkedin_api_calls": linkedin_count,
-            "indeed_api_calls": indeed_count,
-            "foundit_api_calls": foundit_count
+            "naukri_api_calls": naukri_used,
+            "linkedin_api_calls": linkedin_used,
+            "indeed_api_calls": jsearch_used,
+            "jsearch_api_calls": jsearch_used,
+            "foundit_api_calls": raw_usage.get("foundit", min(10, foundit_count)),
+            "wellfound_calls": wellfound_used
         },
         "active_collectors": active_sources,
         "recent_agent_runs": recent_runs_data

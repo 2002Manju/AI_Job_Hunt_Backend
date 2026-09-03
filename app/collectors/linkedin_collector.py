@@ -1,4 +1,4 @@
-﻿import httpx
+import httpx
 import hashlib
 import logging
 import re
@@ -55,16 +55,17 @@ class LinkedInJobCollector(AbstractJobSource):
         self,
         query: Optional[str] = None,
         location: Optional[str] = None,
-        limit: int = 20
+        limit: int = 20,
+        api_key: Optional[str] = None
     ) -> List[NormalizedJob]:
-        api_key = settings.RAPIDAPI_KEY
-        if not api_key:
-            logger.error("RAPIDAPI_KEY not set. LinkedIn collector disabled.")
+        effective_key = api_key or settings.RAPIDAPI_KEY
+        if not effective_key:
+            logger.error("RapidAPI key not set. LinkedIn collector disabled.")
             return []
 
         headers = {
             "X-RapidAPI-Host": "linkedin-job-search-api.p.rapidapi.com",
-            "X-RapidAPI-Key": api_key
+            "X-RapidAPI-Key": effective_key
         }
 
         results: List[NormalizedJob] = []

@@ -11,6 +11,8 @@ class ResumeResponse(ResumeBase):
     user_id: str
     raw_text: str
     file_hash: Optional[str] = None
+    label: Optional[str] = None
+    is_active: bool = True
     uploaded_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
