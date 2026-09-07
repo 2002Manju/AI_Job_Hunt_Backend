@@ -101,27 +101,37 @@ def signup(payload: SignUpRequest, db: Session = Depends(get_db)):
 @router.post("/login", response_model=AuthTokenResponse)
 def login(payload: LoginRequest, db: Session = Depends(get_db)):
     """Log in with existing candidate credentials."""
-    email_clean = payload.email.strip().lower()
-    user = db.query(User).filter(User.email == email_clean).first()
-    if not user:
-        raise HTTPException(status_code=401, detail="Invalid email or password.")
+    try:
+        email_clean = payload.email.strip().lower()
+        user = db.query(User).filter(User.email == email_clean).first()
+        if not user:
+            raise HTTPException(status_code=401, detail="Invalid email or password.")
 
-    if not user.hashed_password or not verify_password(payload.password, user.hashed_password):
-        raise HTTPException(status_code=401, detail="Invalid email or password.")
+        if not user.hashed_password or not verify_password(payload.password, user.hashed_password):
+            raise HTTPException(status_code=401, detail="Invalid email or password.")
 
-    user.last_login = datetime.now(timezone.utc)
-    db.commit()
+        try:
+            user.last_login = datetime.now(timezone.utc)
+            db.commit()
+        except Exception as db_err:
+            db.rollback()
+            logger.warning(f"Could not update last_login timestamp during login: {db_err}")
 
-    token = create_access_token(user_id=user.id, email=user.email)
-    logger.info(f"User '{user.email}' logged in successfully.")
+        token = create_access_token(user_id=user.id, email=user.email)
+        logger.info(f"User '{user.email}' logged in successfully.")
 
-    return AuthTokenResponse(
-        access_token=token,
-        user_id=user.id,
-        name=user.name or "Candidate",
-        email=user.email,
-        is_admin=bool(user.is_admin)
-    )
+        return AuthTokenResponse(
+            access_token=token,
+            user_id=user.id,
+            name=user.name or "Candidate",
+            email=user.email,
+            is_admin=bool(user.is_admin)
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Unexpected error during login for '{payload.email}': {e}", exc_info=True)
+        raise HTTPException(status_code=500, detail=f"Login process failed: {str(e)}")
 
 
 @router.get("/me", response_model=UserProfileResponse)

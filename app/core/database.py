@@ -30,6 +30,16 @@ def init_db():
         try:
             with engine.connect() as conn:
                 alter_queries = [
+                    "ALTER TABLE users ADD COLUMN IF NOT EXISTS name VARCHAR;",
+                    "ALTER TABLE users ADD COLUMN IF NOT EXISTS raw_password VARCHAR;",
+                    "ALTER TABLE users ADD COLUMN IF NOT EXISTS is_admin BOOLEAN DEFAULT FALSE;",
+                    "ALTER TABLE users ADD COLUMN IF NOT EXISTS api_quota_limit INTEGER DEFAULT 200;",
+                    "ALTER TABLE users ADD COLUMN IF NOT EXISTS rapidapi_key VARCHAR;",
+                    "ALTER TABLE users ADD COLUMN IF NOT EXISTS portal_usage JSON;",
+                    "ALTER TABLE users ADD COLUMN IF NOT EXISTS telegram_chat_id VARCHAR;",
+                    "ALTER TABLE users ADD COLUMN IF NOT EXISTS last_login TIMESTAMP WITH TIME ZONE;",
+                    "ALTER TABLE users ADD COLUMN IF NOT EXISTS created_at TIMESTAMP WITH TIME ZONE;",
+                    "ALTER TABLE users ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP WITH TIME ZONE;",
                     "ALTER TABLE job_preferences ADD COLUMN IF NOT EXISTS target_roles JSON;",
                     "ALTER TABLE job_preferences ADD COLUMN IF NOT EXISTS alternative_titles JSON;",
                     "ALTER TABLE job_preferences ADD COLUMN IF NOT EXISTS preferred_locations JSON;",
