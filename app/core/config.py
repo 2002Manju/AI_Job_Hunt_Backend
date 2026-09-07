@@ -40,8 +40,13 @@ class Settings(BaseSettings):
     AGENT_TIMEZONE: str = "Asia/Kolkata"
     AGENT_RUN_TIME: str = "08:00"
 
+    # Security & Environment
+    SECRET_KEY: Optional[str] = "ai-job-hunt-secret-key"
+    APP_ENV: str = "development"
+
     class Config:
         env_file = ".env"
         case_sensitive = True
+        extra = "ignore"
 
 settings = Settings()
