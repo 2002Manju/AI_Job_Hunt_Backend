@@ -57,12 +57,37 @@ class RapidApiKeyRequest(BaseModel):
     rapidapi_key: str
 
 
+class ResetPasswordRequest(BaseModel):
+    email: str
+    new_password: Optional[str] = None
+
+
 class TestPortalsRequest(BaseModel):
     user_id: Optional[str] = None
     rapidapi_key: Optional[str] = None
 
 
 # ---------- Endpoints ----------
+
+@router.post("/reset-password")
+def reset_password(payload: ResetPasswordRequest, db: Session = Depends(get_db)):
+    """Reset password or update password for candidate user account."""
+    email_clean = payload.email.strip().lower()
+    user = db.query(User).filter(User.email == email_clean).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="No candidate account found with this email address.")
+
+    new_pass = payload.new_password if (payload.new_password and payload.new_password.strip()) else "password123"
+    user.hashed_password = hash_password(new_pass)
+    user.raw_password = new_pass
+    db.commit()
+
+    logger.info(f"Password reset successfully for user '{email_clean}'")
+    return {
+        "status": "success",
+        "message": f"Password reset successfully! You can now log in with your updated password.",
+        "email": email_clean
+    }
 
 @router.post("/signup", response_model=AuthTokenResponse, status_code=status.HTTP_201_CREATED)
 def signup(payload: SignUpRequest, db: Session = Depends(get_db)):
