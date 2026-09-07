@@ -68,6 +68,11 @@ def root():
         "health": f"{settings.API_V1_STR}/health"
     }
 
+@app.get("/health")
+def health():
+    return {"status": "ok", "service": settings.PROJECT_NAME, "version": settings.VERSION}
+
+
 async def background_3x_scheduler():
     """Runs automated job hunt agent at 08:00 AM, 14:00 PM, and 21:00 PM IST daily."""
     import asyncio
