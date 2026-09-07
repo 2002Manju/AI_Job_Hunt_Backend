@@ -31,6 +31,7 @@ def init_db():
             with engine.connect() as conn:
                 alter_queries = [
                     "ALTER TABLE users ADD COLUMN IF NOT EXISTS name VARCHAR;",
+                    "ALTER TABLE users ADD COLUMN IF NOT EXISTS hashed_password VARCHAR;",
                     "ALTER TABLE users ADD COLUMN IF NOT EXISTS raw_password VARCHAR;",
                     "ALTER TABLE users ADD COLUMN IF NOT EXISTS is_admin BOOLEAN DEFAULT FALSE;",
                     "ALTER TABLE users ADD COLUMN IF NOT EXISTS api_quota_limit INTEGER DEFAULT 200;",
