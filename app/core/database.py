@@ -56,9 +56,14 @@ def init_db():
                     "ALTER TABLE job_preferences ADD COLUMN IF NOT EXISTS currency VARCHAR DEFAULT 'INR';",
                     "ALTER TABLE job_preferences ADD COLUMN IF NOT EXISTS preferred_company_size VARCHAR DEFAULT 'ANY';",
                     "ALTER TABLE job_preferences ADD COLUMN IF NOT EXISTS excluded_companies JSON;",
+                    "ALTER TABLE job_preferences ADD COLUMN IF NOT EXISTS priority_companies JSON;",
                     "ALTER TABLE job_preferences ADD COLUMN IF NOT EXISTS active_resume_id VARCHAR;",
                     "ALTER TABLE job_preferences ADD COLUMN IF NOT EXISTS resume_id VARCHAR;",
                     "ALTER TABLE job_preferences ADD COLUMN IF NOT EXISTS preset_name VARCHAR DEFAULT 'Default Strategy';",
+                    "ALTER TABLE resumes ADD COLUMN IF NOT EXISTS file_path VARCHAR;",
+                    "ALTER TABLE resumes ADD COLUMN IF NOT EXISTS label VARCHAR DEFAULT 'Default';",
+                    "ALTER TABLE resumes ADD COLUMN IF NOT EXISTS is_active BOOLEAN NOT NULL DEFAULT TRUE;",
+                    "ALTER TABLE candidate_profiles ADD COLUMN IF NOT EXISTS total_experience_years DOUBLE PRECISION;",
                     "ALTER TABLE job_matches ADD COLUMN IF NOT EXISTS resume_id VARCHAR;"
                 ]
                 for q in alter_queries:
