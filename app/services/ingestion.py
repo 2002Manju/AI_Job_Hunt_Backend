@@ -2,6 +2,7 @@ import hashlib
 import re
 import logging
 from typing import Dict, List, Any, Optional
+from sqlalchemy import func, tuple_
 from sqlalchemy.orm import Session
 
 from app.collectors.registry import job_source_registry
@@ -158,17 +159,43 @@ class JobIngestionService:
         inserted_count = 0
         skipped_count = 0
 
-        existing_hashes = set(
-            row[0] for row in db.query(Job.content_hash).all() if row[0]
-        )
-        existing_external_ids = set(
-            row[0] for row in db.query(Job.external_id).all() if row[0]
-        )
-        existing_fingerprints = set(
-            f"{(row.company or '').lower().strip()}:{(row.title or '').lower().strip()}:{(row.location or '').lower().strip()}"
-            for row in db.query(Job.company, Job.title, Job.location).all()
-            if row.company and row.title
-        )
+        # Query only rows that can duplicate this batch instead of loading the
+        # entire jobs table into Python on every ingestion run.
+        incoming_hashes = {
+            raw_job.content_hash or compute_content_hash(raw_job)
+            for raw_job in raw_jobs
+        }
+        incoming_external_ids = {
+            raw_job.source_job_id for raw_job in raw_jobs if raw_job.source_job_id
+        }
+        incoming_fingerprints = {
+            (
+                (raw_job.company or '').lower().strip(),
+                (raw_job.title or '').lower().strip(),
+                (raw_job.location or '').lower().strip(),
+            )
+            for raw_job in raw_jobs
+            if raw_job.company and raw_job.title
+        }
+
+        existing_hashes = {
+            row[0] for row in db.query(Job.content_hash)
+            .filter(Job.content_hash.in_(incoming_hashes)).all() if row[0]
+        } if incoming_hashes else set()
+        existing_external_ids = {
+            row[0] for row in db.query(Job.external_id)
+            .filter(Job.external_id.in_(incoming_external_ids)).all() if row[0]
+        } if incoming_external_ids else set()
+        existing_fingerprints = {
+            ':'.join((str(value or '').lower().strip() for value in row))
+            for row in db.query(Job.company, Job.title, Job.location)
+            .filter(tuple_(
+                func.lower(Job.company),
+                func.lower(Job.title),
+                func.lower(func.coalesce(Job.location, '')),
+            ).in_(incoming_fingerprints)).all()
+            if row[0] and row[1]
+        } if incoming_fingerprints else set()
 
         new_job_models = []
         for raw_job in raw_jobs:

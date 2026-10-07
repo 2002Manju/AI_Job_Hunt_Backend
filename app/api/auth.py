@@ -155,8 +155,14 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)):
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Unexpected error during login for '{payload.email}': {e}", exc_info=True)
-        raise HTTPException(status_code=500, detail=f"Login process failed: {str(e)}")
+        # Keep connection strings, hostnames, usernames, and driver details
+        # out of the public response. The full exception remains in server
+        # logs for Render diagnostics.
+        logger.error("Unexpected error during login", exc_info=True)
+        raise HTTPException(
+            status_code=503,
+            detail="Login service is temporarily unavailable. Please try again shortly.",
+        )
 
 
 @router.get("/me", response_model=UserProfileResponse)

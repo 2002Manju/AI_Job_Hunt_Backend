@@ -10,10 +10,14 @@ from fastapi import Depends, HTTPException, Header, status
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.models.user import User
+from app.core.config import settings
 
 logger = logging.getLogger("ai_job_hunt_backend.security")
 
-SECRET_KEY = os.getenv("SECRET_KEY", "ai_job_hunt_super_secret_key_2026_key_change_me")
+SECRET_KEY = settings.SECRET_KEY or os.getenv("SECRET_KEY")
+if not SECRET_KEY and settings.APP_ENV.lower() in {"production", "prod"}:
+    raise RuntimeError("SECRET_KEY must be configured in production")
+SECRET_KEY = SECRET_KEY or "local-development-only-secret"
 
 
 # ---------- Password Hashing (PBKDF2 SHA-256) ----------
@@ -109,7 +113,17 @@ def get_current_user(
             if user:
                 return user
 
-    # Fallback to default user if unauthenticated
+    if (
+        settings.APP_ENV.lower() in {"production", "prod"}
+        or not settings.AUTH_ALLOW_DEFAULT_USER
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication required",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    # Development-only fallback for the original local demo experience.
     user = db.query(User).first()
     if not user:
         user = User(

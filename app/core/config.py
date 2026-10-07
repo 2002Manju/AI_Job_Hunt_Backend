@@ -9,7 +9,7 @@ class Settings(BaseSettings):
     # Server configuration
     PORT: int = 8000
     HOST: str = "0.0.0.0"
-    DEBUG: bool = True
+    DEBUG: bool = False
     CORS_ORIGINS: List[str] = ["http://localhost:3000", "http://127.0.0.1:3000"]
     
     # Database Configuration
@@ -41,8 +41,10 @@ class Settings(BaseSettings):
     AGENT_RUN_TIME: str = "08:00"
 
     # Security & Environment
-    SECRET_KEY: Optional[str] = "ai-job-hunt-secret-key"
+    SECRET_KEY: Optional[str] = None
     APP_ENV: str = "development"
+    AUTH_ALLOW_DEFAULT_USER: bool = True
+    ENABLE_BACKGROUND_SCHEDULER: bool = False
 
     class Config:
         env_file = ".env"

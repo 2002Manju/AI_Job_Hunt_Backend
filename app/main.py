@@ -77,12 +77,14 @@ async def background_3x_scheduler():
     """Runs automated job hunt agent at 08:00 AM, 14:00 PM, and 21:00 PM IST daily."""
     import asyncio
     from datetime import datetime
+    from zoneinfo import ZoneInfo
+    scheduler_tz = ZoneInfo(settings.AGENT_TIMEZONE)
     logger.info("Started 3x-Daily Autonomous Job Hunt Scheduler (08:00, 14:00, 21:00 IST).")
     last_run_slot = None
 
     while True:
         try:
-            now = datetime.now()
+            now = datetime.now(scheduler_tz)
             current_time_str = now.strftime("%H:%M")
             
             if current_time_str in ["08:00", "14:00", "21:00"] and last_run_slot != current_time_str:
@@ -108,7 +110,8 @@ async def background_3x_scheduler():
 @app.on_event("startup")
 async def startup_event():
     import asyncio
-    asyncio.create_task(background_3x_scheduler())
+    if settings.ENABLE_BACKGROUND_SCHEDULER:
+        asyncio.create_task(background_3x_scheduler())
 
 if __name__ == "__main__":
     import uvicorn
