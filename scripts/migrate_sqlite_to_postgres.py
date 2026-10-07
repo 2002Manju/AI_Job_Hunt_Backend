@@ -86,12 +86,17 @@ def remap_foreign_keys(
     table_name: str,
     row: dict[str, Any],
     id_maps: dict[str, dict[Any, Any]],
-) -> dict[str, Any]:
+) -> dict[str, Any] | None:
     remapped = dict(row)
     for column, parent_table in FOREIGN_KEY_MAPS.get(table_name, {}).items():
         value = remapped.get(column)
         if value is not None:
-            remapped[column] = id_maps[parent_table].get(value, value)
+            mapped_value = id_maps[parent_table].get(value)
+            if mapped_value is None:
+                # SQLite does not enforce foreign keys by default. Do not let
+                # old orphaned records abort the entire PostgreSQL migration.
+                return None
+            remapped[column] = mapped_value
     return remapped
 
 
@@ -144,6 +149,7 @@ def migrate() -> int:
     id_maps: dict[str, dict[Any, Any]] = {name: {} for name in TABLE_ORDER}
     inserted_counts: dict[str, int] = {}
     skipped_counts: dict[str, int] = {}
+    orphaned_counts: dict[str, int] = {}
 
     with source_engine.connect() as source_connection, target_engine.begin() as target_connection:
         for table_name in TABLE_ORDER:
@@ -153,6 +159,7 @@ def migrate() -> int:
             rows = read_rows(source_connection, source_table)
             inserted = 0
             skipped = 0
+            orphaned = 0
 
             natural_key = None
             if table_name == "users":
@@ -181,6 +188,10 @@ def migrate() -> int:
                     continue
 
                 row = remap_foreign_keys(table_name, source_row, id_maps)
+                if row is None:
+                    skipped += 1
+                    orphaned += 1
+                    continue
                 row = {key: value for key, value in row.items() if key in target_columns}
 
                 # Authentication uses hashed_password. Never copy recoverable
@@ -199,7 +210,11 @@ def migrate() -> int:
 
             inserted_counts[table_name] = inserted
             skipped_counts[table_name] = skipped
-            print(f"  {table_name}: inserted={inserted}, skipped={skipped}")
+            orphaned_counts[table_name] = orphaned
+            print(
+                f"  {table_name}: inserted={inserted}, skipped={skipped}, "
+                f"orphaned={orphaned}"
+            )
 
     print("Migration committed successfully.")
     print(f"Target tables verified: {len(inspect(target_engine).get_table_names())}")
