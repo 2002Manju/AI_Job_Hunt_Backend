@@ -26,6 +26,25 @@ copy .env.example .env
 
 Ensure your `DATABASE_URL` and AI API keys (`GROQ_API_KEY`, `OPENROUTER_API_KEY`, `GEMINI_API_KEY`) are set in `.env`.
 
+## Migrate local SQLite data to Supabase
+
+Keep `ai_job_hunt.db` as the source backup, set `DATABASE_URL` in `.env` to the
+Supabase shared-pooler PostgreSQL URI, and preview the migration:
+
+```powershell
+python scripts\migrate_sqlite_to_postgres.py
+```
+
+After checking the displayed row counts, execute the transactional migration:
+
+```powershell
+python scripts\migrate_sqlite_to_postgres.py --execute
+```
+
+The migration preserves IDs and foreign-key relationships, merges existing
+users by email and jobs by content hash, and does not copy plaintext password
+values. Existing password hashes are retained so migrated users can log in.
+
 ### 2. Run API Server
 
 ```powershell
