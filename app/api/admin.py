@@ -17,10 +17,15 @@ from app.models.saved_job import SavedJob
 from app.models.application import Application
 from app.models.agent_run import AgentRun
 from app.collectors.registry import job_source_registry
+from app.core.security import require_admin
 
 logger = logging.getLogger("ai_job_hunt_backend.admin")
 
-router = APIRouter(prefix="/admin", tags=["admin"])
+router = APIRouter(
+    prefix="/admin",
+    tags=["admin"],
+    dependencies=[Depends(require_admin)],
+)
 
 @router.get("/analytics")
 def get_admin_analytics(db: Session = Depends(get_db)):

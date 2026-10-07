@@ -135,3 +135,13 @@ def get_current_user(
         db.commit()
         db.refresh(user)
     return user
+
+
+def require_admin(current_user: User = Depends(get_current_user)) -> User:
+    """Allow system-wide operations only for authenticated administrators."""
+    if not current_user.is_admin:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Administrator access is required.",
+        )
+    return current_user

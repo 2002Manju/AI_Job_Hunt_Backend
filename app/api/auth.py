@@ -188,8 +188,13 @@ def get_current_user_profile(current_user: User = Depends(get_current_user), db:
 
 
 @router.get("/users", response_model=List[UserProfileResponse])
-def list_all_candidate_users(db: Session = Depends(get_db)):
-    """List all candidate accounts to allow fast account switching in multi-user mode."""
+def list_all_candidate_users(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """List users for administrators; candidates must never enumerate accounts."""
+    if not current_user.is_admin:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Administrator access is required.")
     users = db.query(User).order_by(User.created_at.desc()).all()
     results = []
     for u in users:
@@ -212,18 +217,15 @@ def list_all_candidate_users(db: Session = Depends(get_db)):
 
 
 @router.get("/portal-usage")
-def get_user_portal_usage(user_id: Optional[str] = Query(default=None), db: Session = Depends(get_db)):
+def get_user_portal_usage(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     """Returns candidate's per-portal API request usage & job triggers analytics."""
     from app.models.job_match import JobMatch
     from app.models.saved_job import SavedJob
 
-    user = None
-    if user_id:
-        user = db.query(User).filter(User.id == user_id).first()
-    if not user:
-        user = db.query(User).filter(User.is_admin == False).first() or db.query(User).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found.")
+    user = current_user
 
     resumes = db.query(Resume).filter(Resume.user_id == user.id).all()
     r_ids = [r.id for r in resumes]
@@ -257,15 +259,12 @@ def get_user_portal_usage(user_id: Optional[str] = Query(default=None), db: Sess
 
 
 @router.get("/rapidapi-key")
-def get_user_rapidapi_key_status(user_id: Optional[str] = Query(default=None), db: Session = Depends(get_db)):
+def get_user_rapidapi_key_status(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     """Check whether candidate has configured their personal RapidAPI key."""
-    user = None
-    if user_id:
-        user = db.query(User).filter(User.id == user_id).first()
-    if not user:
-        user = db.query(User).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found.")
+    user = current_user
 
     has_key = bool(user.rapidapi_key and user.rapidapi_key.strip())
     masked = None
@@ -282,19 +281,17 @@ def get_user_rapidapi_key_status(user_id: Optional[str] = Query(default=None), d
 
 
 @router.post("/rapidapi-key")
-async def save_user_rapidapi_key(payload: RapidApiKeyRequest, db: Session = Depends(get_db)):
+async def save_user_rapidapi_key(
+    payload: RapidApiKeyRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     """Save and validate a candidate's personal RapidAPI key."""
     key = payload.rapidapi_key.strip()
     if not key or len(key) < 15:
         raise HTTPException(status_code=400, detail="Invalid RapidAPI key format. Key must be at least 15 characters.")
 
-    user = None
-    if payload.user_id:
-        user = db.query(User).filter(User.id == payload.user_id).first()
-    if not user:
-        user = db.query(User).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found.")
+    user = current_user
 
     # Live test validation against RapidAPI JSearch
     test_url = "https://jsearch.p.rapidapi.com/search"
@@ -330,15 +327,12 @@ async def save_user_rapidapi_key(payload: RapidApiKeyRequest, db: Session = Depe
 
 
 @router.delete("/rapidapi-key")
-def delete_user_rapidapi_key(user_id: Optional[str] = Query(default=None), db: Session = Depends(get_db)):
+def delete_user_rapidapi_key(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     """Remove candidate's custom RapidAPI key (reverts to system default)."""
-    user = None
-    if user_id:
-        user = db.query(User).filter(User.id == user_id).first()
-    if not user:
-        user = db.query(User).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found.")
+    user = current_user
 
     user.rapidapi_key = None
     db.commit()
@@ -383,17 +377,16 @@ def _interpret_rapidapi_response(resp: httpx.Response) -> dict:
 
 
 @router.post("/rapidapi-key/test-portals")
-async def test_rapidapi_portals(payload: TestPortalsRequest, db: Session = Depends(get_db)):
+async def test_rapidapi_portals(
+    payload: TestPortalsRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     """Live diagnostic check of JSearch, Naukri, and LinkedIn subscriptions for candidate's RapidAPI key."""
     key = payload.rapidapi_key.strip() if (payload.rapidapi_key and payload.rapidapi_key.strip()) else None
     if not key:
-        user = None
-        if payload.user_id:
-            user = db.query(User).filter(User.id == payload.user_id).first()
-        if not user:
-            user = db.query(User).first()
-        if user and user.rapidapi_key:
-            key = user.rapidapi_key.strip()
+        if current_user.rapidapi_key:
+            key = current_user.rapidapi_key.strip()
 
     if not key:
         raise HTTPException(status_code=400, detail="No RapidAPI key provided or saved on your account. Please enter your key first.")

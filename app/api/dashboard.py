@@ -26,7 +26,15 @@ def get_dashboard_stats(
     """
     Get dashboard metrics isolated to the target candidate user.
     """
-    target_user_id = user_id or current_user.id
+    # A candidate can only view data tied to their signed-in account.  Never
+    # trust a browser-provided user ID to select another candidate.
+    if user_id and user_id != current_user.id and not current_user.is_admin:
+        from fastapi import HTTPException, status
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You cannot view another candidate's dashboard.",
+        )
+    target_user_id = user_id if (current_user.is_admin and user_id) else current_user.id
 
     # Candidate-specific counts
     candidate_resumes = db.query(Resume).filter(Resume.user_id == target_user_id).all()

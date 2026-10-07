@@ -9,26 +9,21 @@ from app.models.notification import Notification
 from app.models.user import User
 from app.models.job import Job
 from app.core.config import settings
+from app.core.security import get_current_user
 
 router = APIRouter(prefix="/notifications", tags=["Notifications"])
 
 
 class LinkTelegramRequest(BaseModel):
-    user_id: str
     chat_id: str
 
 
 @router.get("/telegram/status")
-def get_telegram_status(
-    user_id: Optional[str] = Query(None),
-    db: Session = Depends(get_db)
-):
+def get_telegram_status(current_user: User = Depends(get_current_user)):
     """
     Returns candidate Telegram connection status, central bot handle, and one-click join link.
     """
-    target_user = None
-    if user_id:
-        target_user = db.query(User).filter(User.id == user_id).first()
+    target_user = current_user
 
     bot_token = settings.TELEGRAM_BOT_TOKEN
     bot_name = "jobsignal_ai_bot"
@@ -52,12 +47,11 @@ def get_telegram_status(
 @router.post("/telegram/link")
 async def link_telegram_account(
     payload: LinkTelegramRequest,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
     """Links candidate's Telegram Chat ID to their user account."""
-    user = db.query(User).filter(User.id == payload.user_id).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="User account not found.")
+    user = current_user
 
     chat_id_clean = payload.chat_id.strip()
     user.telegram_chat_id = chat_id_clean
@@ -83,13 +77,11 @@ async def link_telegram_account(
 
 @router.post("/telegram/unlink")
 def unlink_telegram_account(
-    user_id: str = Body(..., embed=True),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
     """Unlinks candidate's Telegram Chat ID."""
-    user = db.query(User).filter(User.id == user_id).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="User account not found.")
+    user = current_user
 
     user.telegram_chat_id = None
     db.commit()
