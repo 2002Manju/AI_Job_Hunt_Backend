@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.models.resume import Resume
 from app.models.user import User
+from app.core.security import get_current_user
 from app.models.candidate_profile import CandidateProfile
 from app.models.job_match import JobMatch
 from app.models.notification import Notification
@@ -20,19 +21,11 @@ router = APIRouter(prefix="/resumes", tags=["resumes"])
 
 MAX_FILE_SIZE = 10 * 1024 * 1024  # 10 MB
 
-def get_or_create_default_user(db: Session) -> User:
-    user = db.query(User).first()
-    if not user:
-        user = User(email="default_user@jobhunt.ai", name="Default User")
-        db.add(user)
-        db.commit()
-        db.refresh(user)
-    return user
-
 @router.post("/upload", response_model=ResumeResponse, status_code=status.HTTP_201_CREATED)
 async def upload_resume(
     file: UploadFile = File(...),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
     if not file.filename:
         raise HTTPException(status_code=400, detail="Filename missing.")
@@ -71,11 +64,9 @@ async def upload_resume(
     # Compute SHA-256 file hash for deduplication tracking
     file_hash = hashlib.sha256(file_bytes).hexdigest()
 
-    user = get_or_create_default_user(db)
-
     # Save to database
     resume = Resume(
-        user_id=user.id,
+        user_id=current_user.id,
         filename=file.filename,
         file_type=file_type,
         raw_text=raw_text,
@@ -100,9 +91,17 @@ async def upload_resume(
     return resume
 
 @router.get("/{resume_id}/file")
-def get_resume_file(resume_id: str, download: bool = False, db: Session = Depends(get_db)):
+def get_resume_file(
+    resume_id: str,
+    download: bool = False,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     """Serves the real uploaded resume document (PDF/DOCX) for viewing or downloading."""
-    resume = db.query(Resume).filter(Resume.id == resume_id).first()
+    resume = db.query(Resume).filter(
+        Resume.id == resume_id,
+        Resume.user_id == current_user.id,
+    ).first()
     if not resume:
         raise HTTPException(status_code=404, detail="Resume not found.")
 
@@ -130,20 +129,69 @@ def get_resume_file(resume_id: str, download: bool = False, db: Session = Depend
     )
 
 @router.get("", response_model=ResumeListResponse)
-def list_resumes(db: Session = Depends(get_db)):
-    resumes = db.query(Resume).order_by(Resume.uploaded_at.desc()).all()
+def list_resumes(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    resumes = db.query(Resume).filter(
+        Resume.user_id == current_user.id,
+    ).order_by(Resume.uploaded_at.desc()).all()
     return {"total": len(resumes), "items": resumes}
 
+@router.get("/versions", response_model=ResumeListResponse)
+def list_resume_versions(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Lists the authenticated user's resume versions."""
+    resumes = db.query(Resume).filter(
+        Resume.user_id == current_user.id,
+    ).order_by(Resume.uploaded_at.desc()).all()
+    return {"total": len(resumes), "items": resumes}
+
+
+@router.get("/active", response_model=ResumeResponse)
+def get_active_resume(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Returns the authenticated user's active resume."""
+    resume = db.query(Resume).filter(
+        Resume.user_id == current_user.id,
+        Resume.is_active.is_(True),
+    ).order_by(Resume.uploaded_at.desc()).first()
+    if not resume:
+        resume = db.query(Resume).filter(
+            Resume.user_id == current_user.id,
+        ).order_by(Resume.uploaded_at.desc()).first()
+    if not resume:
+        raise HTTPException(status_code=404, detail="No resume found. Please upload a resume first.")
+    return resume
+
 @router.get("/{resume_id}", response_model=ResumeResponse)
-def get_resume(resume_id: str, db: Session = Depends(get_db)):
-    resume = db.query(Resume).filter(Resume.id == resume_id).first()
+def get_resume(
+    resume_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    resume = db.query(Resume).filter(
+        Resume.id == resume_id,
+        Resume.user_id == current_user.id,
+    ).first()
     if not resume:
         raise HTTPException(status_code=404, detail="Resume not found.")
     return resume
 
 @router.delete("/{resume_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_resume(resume_id: str, db: Session = Depends(get_db)):
-    resume = db.query(Resume).filter(Resume.id == resume_id).first()
+def delete_resume(
+    resume_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    resume = db.query(Resume).filter(
+        Resume.id == resume_id,
+        Resume.user_id == current_user.id,
+    ).first()
     if not resume:
         raise HTTPException(status_code=404, detail="Resume not found.")
 
@@ -156,21 +204,18 @@ def delete_resume(resume_id: str, db: Session = Depends(get_db)):
     db.commit()
     return None
 
-@router.get("/versions", response_model=ResumeListResponse)
-def list_resume_versions(db: Session = Depends(get_db)):
-    """Lists all uploaded resume versions with their labels and active status."""
-    resumes = db.query(Resume).order_by(Resume.uploaded_at.desc()).all()
-    return {"total": len(resumes), "items": resumes}
-
-
 @router.patch("/{resume_id}/label")
 def label_resume(
     resume_id: str,
     label: str = Query(..., description="Label for this resume version e.g. 'React Focused', 'Python Backend'"),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
     """Sets a label/name for a specific resume version."""
-    resume = db.query(Resume).filter(Resume.id == resume_id).first()
+    resume = db.query(Resume).filter(
+        Resume.id == resume_id,
+        Resume.user_id == current_user.id,
+    ).first()
     if not resume:
         raise HTTPException(status_code=404, detail="Resume not found.")
     resume.label = label
@@ -181,20 +226,24 @@ def label_resume(
 @router.patch("/{resume_id}/activate")
 def activate_resume(
     resume_id: str,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
     """
     Sets the specified resume as ACTIVE for job hunting.
     All other resumes for the same user are set to inactive.
     Only the active resume runs through the 3x daily job hunt cycle.
     """
-    resume = db.query(Resume).filter(Resume.id == resume_id).first()
+    resume = db.query(Resume).filter(
+        Resume.id == resume_id,
+        Resume.user_id == current_user.id,
+    ).first()
     if not resume:
         raise HTTPException(status_code=404, detail="Resume not found.")
 
     # Deactivate all other resumes for this user
     db.query(Resume).filter(
-        Resume.user_id == resume.user_id,
+        Resume.user_id == current_user.id,
         Resume.id != resume_id
     ).update({"is_active": False}, synchronize_session=False)
 
@@ -209,15 +258,3 @@ def activate_resume(
         "label": resume.label,
         "filename": resume.filename
     }
-
-
-@router.get("/active", response_model=ResumeResponse)
-def get_active_resume(db: Session = Depends(get_db)):
-    """Returns the currently active resume being used for job hunting."""
-    resume = db.query(Resume).filter(Resume.is_active == True).order_by(Resume.uploaded_at.desc()).first()
-    if not resume:
-        # Fallback: return the most recent resume
-        resume = db.query(Resume).order_by(Resume.uploaded_at.desc()).first()
-    if not resume:
-        raise HTTPException(status_code=404, detail="No resume found. Please upload a resume first.")
-    return resume

@@ -7,26 +7,27 @@ from app.models.job_preference import JobPreference
 from app.models.candidate_profile import CandidateProfile
 from app.models.resume import Resume
 from app.models.user import User
+from app.core.security import get_current_user
 from app.schemas.job_preference import JobPreferenceResponse, JobPreferenceUpdate, PreferenceSummaryItem
 from app.agents.resume_agent import resume_agent
 
 router = APIRouter(prefix="/preferences", tags=["preferences"])
 
-def get_or_create_default_user(db: Session) -> User:
-    user = db.query(User).first()
-    if not user:
-        user = User(email="default_user@jobhunt.ai", name="Default User")
-        db.add(user)
-        db.commit()
-        db.refresh(user)
-    return user
+def _require_owned_resume(db: Session, user_id: str, resume_id: Optional[str]) -> None:
+    if resume_id and not db.query(Resume).filter(
+        Resume.id == resume_id,
+        Resume.user_id == user_id,
+    ).first():
+        raise HTTPException(status_code=404, detail="Resume not found.")
 
 @router.get("/all", response_model=List[PreferenceSummaryItem])
-def list_all_user_preferences(db: Session = Depends(get_db)):
-    user = get_or_create_default_user(db)
-    prefs = db.query(JobPreference).filter(JobPreference.user_id == user.id).all()
+def list_all_user_preferences(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    prefs = db.query(JobPreference).filter(JobPreference.user_id == current_user.id).all()
     
-    resumes_map = {r.id: r.filename for r in db.query(Resume).filter(Resume.user_id == user.id).all()}
+    resumes_map = {r.id: r.filename for r in db.query(Resume).filter(Resume.user_id == current_user.id).all()}
 
     results = []
     for p in prefs:
@@ -47,11 +48,12 @@ def list_all_user_preferences(db: Session = Depends(get_db)):
 def get_preferences(
     resume_id: Optional[str] = Query(default=None, description="Optional resume_id to fetch tagged preferences"),
     preset_name: Optional[str] = Query(default=None, description="Optional strategy preset name"),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
-    user = get_or_create_default_user(db)
+    _require_owned_resume(db, current_user.id, resume_id)
     
-    query = db.query(JobPreference).filter(JobPreference.user_id == user.id)
+    query = db.query(JobPreference).filter(JobPreference.user_id == current_user.id)
     if resume_id:
         query = query.filter(JobPreference.resume_id == resume_id)
     if preset_name:
@@ -60,12 +62,15 @@ def get_preferences(
     pref = query.first()
 
     if not pref:
-        profile = db.query(CandidateProfile).filter(CandidateProfile.resume_id == resume_id).first() if resume_id else None
+        profile = db.query(CandidateProfile).filter(
+            CandidateProfile.resume_id == resume_id,
+            CandidateProfile.user_id == current_user.id,
+        ).first() if resume_id else None
         default_roles = profile.target_roles if (profile and profile.target_roles) else ["Software Engineer"]
         default_locs = [profile.location] if (profile and profile.location) else ["Bengaluru", "Remote", "India"]
 
         pref = JobPreference(
-            user_id=user.id,
+            user_id=current_user.id,
             resume_id=resume_id,
             active_resume_id=resume_id,
             preset_name=preset_name or "Default Strategy",
@@ -89,12 +94,16 @@ def get_preferences(
     return pref
 
 @router.put("", response_model=JobPreferenceResponse)
-def update_preferences(body: JobPreferenceUpdate, db: Session = Depends(get_db)):
-    user = get_or_create_default_user(db)
+def update_preferences(
+    body: JobPreferenceUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     target_resume_id = body.resume_id or body.active_resume_id
+    _require_owned_resume(db, current_user.id, target_resume_id)
     target_preset = body.preset_name or "Default Strategy"
 
-    query = db.query(JobPreference).filter(JobPreference.user_id == user.id)
+    query = db.query(JobPreference).filter(JobPreference.user_id == current_user.id)
     if target_resume_id:
         query = query.filter(JobPreference.resume_id == target_resume_id)
     if target_preset:
@@ -104,7 +113,7 @@ def update_preferences(body: JobPreferenceUpdate, db: Session = Depends(get_db))
 
     if not pref:
         pref = JobPreference(
-            user_id=user.id,
+            user_id=current_user.id,
             resume_id=target_resume_id,
             active_resume_id=target_resume_id,
             preset_name=target_preset,
@@ -144,9 +153,15 @@ def update_preferences(body: JobPreferenceUpdate, db: Session = Depends(get_db))
     return pref
 
 @router.delete("/preset/{preference_id}")
-def delete_preference_preset(preference_id: str, db: Session = Depends(get_db)):
-    user = get_or_create_default_user(db)
-    pref = db.query(JobPreference).filter(JobPreference.id == preference_id, JobPreference.user_id == user.id).first()
+def delete_preference_preset(
+    preference_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    pref = db.query(JobPreference).filter(
+        JobPreference.id == preference_id,
+        JobPreference.user_id == current_user.id,
+    ).first()
     if not pref:
         raise HTTPException(status_code=404, detail="Preference preset not found.")
     

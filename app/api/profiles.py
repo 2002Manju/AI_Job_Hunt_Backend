@@ -6,23 +6,22 @@ from app.core.database import get_db
 from app.models.resume import Resume
 from app.models.candidate_profile import CandidateProfile
 from app.models.user import User
+from app.core.security import get_current_user
 from app.schemas.candidate_profile import CandidateProfileResponse, CandidateProfileUpdate
 from app.agents.resume_agent import resume_agent
 
 router = APIRouter(prefix="/profiles", tags=["profiles"])
 
-def get_or_create_default_user(db: Session) -> User:
-    user = db.query(User).first()
-    if not user:
-        user = User(email="default_user@jobhunt.ai", name="Default User")
-        db.add(user)
-        db.commit()
-        db.refresh(user)
-    return user
-
 @router.post("/analyze/{resume_id}", response_model=CandidateProfileResponse)
-async def analyze_resume_endpoint(resume_id: str, db: Session = Depends(get_db)):
-    resume = db.query(Resume).filter(Resume.id == resume_id).first()
+async def analyze_resume_endpoint(
+    resume_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    resume = db.query(Resume).filter(
+        Resume.id == resume_id,
+        Resume.user_id == current_user.id,
+    ).first()
     if not resume:
         raise HTTPException(status_code=404, detail="Resume not found.")
 
@@ -36,17 +35,22 @@ async def analyze_resume_endpoint(resume_id: str, db: Session = Depends(get_db))
         )
 
 @router.get("/me", response_model=CandidateProfileResponse)
-def get_my_profile(db: Session = Depends(get_db)):
-    user = get_or_create_default_user(db)
-    profile = db.query(CandidateProfile).filter(CandidateProfile.user_id == user.id).first()
+def get_my_profile(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    profile = db.query(CandidateProfile).filter(CandidateProfile.user_id == current_user.id).first()
     if not profile:
         raise HTTPException(status_code=404, detail="Candidate profile has not been created yet. Please analyze a resume first.")
     return profile
 
 @router.put("/me", response_model=CandidateProfileResponse)
-def update_my_profile(body: CandidateProfileUpdate, db: Session = Depends(get_db)):
-    user = get_or_create_default_user(db)
-    profile = db.query(CandidateProfile).filter(CandidateProfile.user_id == user.id).first()
+def update_my_profile(
+    body: CandidateProfileUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    profile = db.query(CandidateProfile).filter(CandidateProfile.user_id == current_user.id).first()
     if not profile:
         raise HTTPException(status_code=404, detail="Candidate profile not found. Upload and analyze a resume first.")
 

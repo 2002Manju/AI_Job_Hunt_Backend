@@ -12,6 +12,8 @@ from app.models.job_preference import JobPreference
 from app.schemas.job_match import JobMatchResponse, JobMatchListResponse, ScoreBreakdown
 from app.schemas.job import NormalizedJob
 from app.services.matching.engine import matching_engine
+from app.models.user import User
+from app.core.security import get_current_user
 
 logger = logging.getLogger("ai_job_hunt_backend.matching.api")
 
@@ -20,10 +22,17 @@ router = APIRouter(prefix="/matching", tags=["matching"])
 @router.post("/calculate/{resume_id}", status_code=status.HTTP_200_OK)
 async def calculate_job_matches_for_resume(
     resume_id: str,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
     """Run AI job matching engine for a specific resume against all ingested jobs."""
     try:
+        resume = db.query(Resume).filter(
+            Resume.id == resume_id,
+            Resume.user_id == current_user.id,
+        ).first()
+        if not resume:
+            raise HTTPException(status_code=404, detail="Resume not found.")
         result = await matching_engine.match_resume(resume_id, db)
         return result
     except ValueError as ve:
@@ -36,10 +45,14 @@ async def calculate_job_matches_for_resume(
 async def get_job_matches_for_resume(
     resume_id: str,
     min_score: Optional[int] = Query(default=None, ge=0, le=100, description="Minimum match score filter"),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
     """Get job matches for a specific resume sorted by match score descending."""
-    resume = db.query(Resume).filter(Resume.id == resume_id).first()
+    resume = db.query(Resume).filter(
+        Resume.id == resume_id,
+        Resume.user_id == current_user.id,
+    ).first()
     if not resume:
         raise HTTPException(status_code=404, detail="Resume not found.")
 

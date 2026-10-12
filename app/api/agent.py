@@ -6,6 +6,8 @@ from typing import Dict, Any, List, Optional
 from app.core.database import get_db
 from app.agents.job_hunt_agent import job_hunt_agent
 from app.models.agent_run import AgentRun
+from app.models.user import User
+from app.core.security import require_admin
 
 router = APIRouter(prefix="/agent", tags=["Autonomous Agent"])
 
@@ -13,14 +15,18 @@ router = APIRouter(prefix="/agent", tags=["Autonomous Agent"])
 async def trigger_agent_run(
     dry_run: bool = Query(False, description="Set True to skip sending Telegram alerts"),
     trigger_type: str = Query("manual", description="Trigger source: manual, cron, scheduler"),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    admin_user: User = Depends(require_admin),
 ):
     """Triggers end-to-end autonomous Job Hunt Agent execution (Fetch -> Ingest -> Match -> Notify -> Audit)."""
     res = await job_hunt_agent.run_daily_job_hunt(db=db, trigger_type=trigger_type, dry_run=dry_run)
     return res
 
 @router.get("/history", response_model=Dict[str, Any])
-def get_agent_history(db: Session = Depends(get_db)):
+def get_agent_history(
+    db: Session = Depends(get_db),
+    admin_user: User = Depends(require_admin),
+):
     """Retrieves recent autonomous agent run audit history logs."""
     runs = (
         db.query(AgentRun)

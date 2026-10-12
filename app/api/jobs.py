@@ -7,6 +7,8 @@ from app.core.database import get_db
 from app.models.job import Job
 from app.schemas.job import NormalizedJob, JobListResponse
 from app.services.ingestion import job_ingestion_service
+from app.models.user import User
+from app.core.security import get_current_user
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
 
@@ -15,7 +17,8 @@ async def sync_jobs_now(
     query: Optional[str] = Query(default=None, description="Target job title or skill filter"),
     location: Optional[str] = Query(default=None, description="Target location filter"),
     source_id: Optional[str] = Query(default=None, description="Target portal filter: naukri, linkedin, indeed, foundit"),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
     """Trigger job ingestion across active collectors filtered by query, location, and optional portal source_id."""
     if source_id and source_id != "all":
@@ -35,7 +38,6 @@ async def sync_jobs_now(
 @router.get("/click/{job_id}")
 def track_job_click(
     job_id: str,
-    user_id: Optional[str] = Query(default=None),
     db: Session = Depends(get_db)
 ):
     """
@@ -43,32 +45,9 @@ def track_job_click(
     and redirects user seamlessly to the official employer apply URL.
     """
     from fastapi.responses import RedirectResponse
-    from datetime import datetime, timezone
-    from app.models.saved_job import SavedJob
-    from app.models.notification import Notification
-
     job = db.query(Job).filter(Job.id == job_id).first()
     if not job:
         raise HTTPException(status_code=404, detail="Job listing not found.")
-
-    if user_id:
-        # Update or create click tracking record in SavedJob
-        saved = db.query(SavedJob).filter(SavedJob.user_id == user_id, SavedJob.job_id == job_id).first()
-        if saved:
-            saved.status = "clicked"
-        else:
-            db.add(SavedJob(
-                user_id=user_id,
-                job_id=job_id,
-                status="clicked"
-            ))
-
-        # Log click status in Notification table
-        notif = db.query(Notification).filter(Notification.user_id == user_id, Notification.job_id == job_id).first()
-        if notif:
-            notif.status = "clicked"
-
-        db.commit()
 
     # Seamless redirect to target application URL
     target_url = job.url or f"https://www.google.com/search?q={job.company}+{job.title}+jobs+{job.location}"
@@ -156,9 +135,9 @@ def get_job_by_id(job_id: str, db: Session = Depends(get_db)):
 @router.post("/{job_id}/cover-letter")
 async def generate_cover_letter(
     job_id: str,
-    user_id: Optional[str] = Query(default=None),
     send_telegram: bool = Query(default=True),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
     """
     Generates a tailored AI cover letter for a job and optionally sends it to Telegram.
@@ -177,14 +156,23 @@ async def generate_cover_letter(
     profile = None
     resume = None
 
-    if user_id:
-        from app.models.user import User
-        user = db.query(User).filter(User.id == user_id).first()
-        if user:
-            resume = db.query(Resume).filter(Resume.user_id == user.id).first()
-            if resume:
-                profile = db.query(CandidateProfile).filter(CandidateProfile.resume_id == resume.id).first()
-                match = db.query(JobMatch).filter(JobMatch.resume_id == resume.id, JobMatch.job_id == job_id).first()
+    resume = db.query(Resume).filter(
+        Resume.user_id == current_user.id,
+        Resume.is_active.is_(True),
+    ).order_by(Resume.uploaded_at.desc()).first()
+    if not resume:
+        resume = db.query(Resume).filter(
+            Resume.user_id == current_user.id,
+        ).order_by(Resume.uploaded_at.desc()).first()
+    if resume:
+        profile = db.query(CandidateProfile).filter(
+            CandidateProfile.resume_id == resume.id,
+            CandidateProfile.user_id == current_user.id,
+        ).first()
+        match = db.query(JobMatch).filter(
+            JobMatch.resume_id == resume.id,
+            JobMatch.job_id == job_id,
+        ).first()
 
     if not profile or not resume:
         raise HTTPException(status_code=404, detail="Candidate profile not found. Please upload a resume first.")
@@ -201,9 +189,9 @@ async def generate_cover_letter(
     if not cover_letter:
         raise HTTPException(status_code=500, detail="Cover letter generation failed. Please try again.")
 
-    if send_telegram and user_id:
+    if send_telegram:
         await telegram_service.send_cover_letter(
-            user_id=user_id, job=job, cover_letter_text=cover_letter, db=db
+            user_id=current_user.id, job=job, cover_letter_text=cover_letter, db=db
         )
 
     return {

@@ -1,10 +1,9 @@
-from fastapi import APIRouter, Depends, HTTPException, Body, Query
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from typing import Dict, Any, List, Optional
 from pydantic import BaseModel
 
 from app.core.database import get_db
-from app.services.telegram_service import telegram_service
 from app.models.notification import Notification
 from app.models.user import User
 from app.models.job import Job
@@ -94,14 +93,17 @@ def unlink_telegram_account(
 
 @router.post("/test", response_model=Dict[str, Any])
 async def send_test_notification(
-    bot_token: Optional[str] = Body(None, embed=True),
-    chat_id: Optional[str] = Body(None, embed=True)
+    current_user: User = Depends(get_current_user),
 ):
-    """Sends a live test notification card to Telegram."""
-    service = telegram_service
-    if bot_token and chat_id:
-        from app.services.telegram_service import TelegramService
-        service = TelegramService(bot_token=bot_token, chat_id=chat_id)
+    """Sends a live test notification to the authenticated candidate's chat."""
+    if not current_user.telegram_chat_id:
+        raise HTTPException(
+            status_code=400,
+            detail="Connect your Telegram account before sending a test.",
+        )
+
+    from app.services.telegram_service import TelegramService
+    service = TelegramService(chat_id=current_user.telegram_chat_id)
 
     test_message = (
         "🤖 <b>AI JOB HUNT AGENT — TELEGRAM TEST ALERT</b>\n\n"
@@ -125,10 +127,14 @@ async def send_test_notification(
 
 
 @router.get("/", response_model=Dict[str, Any])
-def get_notifications(db: Session = Depends(get_db)):
+def get_notifications(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     """Retrieves recent notification delivery audit logs."""
     logs = (
         db.query(Notification)
+        .filter(Notification.user_id == current_user.id)
         .order_by(Notification.sent_at.desc())
         .limit(20)
         .all()

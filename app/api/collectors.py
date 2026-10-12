@@ -1,13 +1,15 @@
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from typing import Optional, List
 
 from app.collectors.registry import job_source_registry
 from app.schemas.job import NormalizedJob, JobListResponse
+from app.core.security import require_admin
+from app.models.user import User
 
 router = APIRouter(prefix="/collectors", tags=["collectors"])
 
 @router.get("")
-async def list_job_sources():
+async def list_job_sources(admin_user: User = Depends(require_admin)):
     sources = job_source_registry.list_sources()
     result = []
     for s in sources:
@@ -26,6 +28,7 @@ async def test_job_collector(
     query: Optional[str] = Query(default=None, description="Search term filter"),
     location: Optional[str] = Query(default=None, description="Location filter"),
     limit: int = Query(default=10, ge=1, le=50)
+    , admin_user: User = Depends(require_admin)
 ):
     source = job_source_registry.get_source(source_id)
     if not source:

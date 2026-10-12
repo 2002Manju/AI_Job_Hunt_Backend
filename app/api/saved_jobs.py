@@ -11,6 +11,7 @@ from app.models.application import Application
 from app.models.job import Job
 from app.models.user import User
 from app.models.resume import Resume
+from app.core.security import get_current_user
 
 logger = logging.getLogger("ai_job_hunt_backend.saved_jobs")
 
@@ -49,13 +50,6 @@ class SavedJobResponse(BaseModel):
         from_attributes = True
 
 
-def get_default_user(db: Session) -> User:
-    user = db.query(User).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="No user found.")
-    return user
-
-
 def _build_response(sv: SavedJob, db: Session) -> dict:
     job = db.query(Job).filter(Job.id == sv.job_id).first()
     return {
@@ -77,10 +71,12 @@ def _build_response(sv: SavedJob, db: Session) -> dict:
 # ---------- Routes ----------
 
 @router.post("", status_code=status.HTTP_201_CREATED)
-def save_job(payload: SaveJobRequest, db: Session = Depends(get_db)):
+def save_job(
+    payload: SaveJobRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     """Save a matched job so the user can apply later."""
-    user = get_default_user(db)
-
     # Verify job exists
     job = db.query(Job).filter(Job.id == payload.job_id).first()
     if not job:
@@ -88,14 +84,14 @@ def save_job(payload: SaveJobRequest, db: Session = Depends(get_db)):
 
     # Idempotent — don't duplicate
     existing = db.query(SavedJob).filter(
-        SavedJob.user_id == user.id,
+        SavedJob.user_id == current_user.id,
         SavedJob.job_id == payload.job_id
     ).first()
     if existing:
         return _build_response(existing, db)
 
     sv = SavedJob(
-        user_id=user.id,
+        user_id=current_user.id,
         job_id=payload.job_id,
         status="saved",
         notes=payload.notes
@@ -103,17 +99,19 @@ def save_job(payload: SaveJobRequest, db: Session = Depends(get_db)):
     db.add(sv)
     db.commit()
     db.refresh(sv)
-    logger.info(f"Saved job '{job.title}' for user '{user.id}'")
+    logger.info(f"Saved job '{job.title}' for user '{current_user.id}'")
     return _build_response(sv, db)
 
 
 @router.get("")
-def list_saved_jobs(db: Session = Depends(get_db)):
+def list_saved_jobs(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     """Return all saved jobs for the current user."""
-    user = get_default_user(db)
     saved = (
         db.query(SavedJob)
-        .filter(SavedJob.user_id == user.id)
+        .filter(SavedJob.user_id == current_user.id)
         .order_by(SavedJob.created_at.desc())
         .all()
     )
@@ -125,13 +123,13 @@ def list_saved_jobs(db: Session = Depends(get_db)):
 def update_saved_job(
     saved_job_id: str,
     payload: UpdateSavedJobRequest,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
     """Update the status or notes of a saved job (e.g. mark as applied)."""
-    user = get_default_user(db)
     sv = db.query(SavedJob).filter(
         SavedJob.id == saved_job_id,
-        SavedJob.user_id == user.id
+        SavedJob.user_id == current_user.id
     ).first()
     if not sv:
         raise HTTPException(status_code=404, detail="Saved job not found.")
@@ -151,12 +149,15 @@ def update_saved_job(
 
 
 @router.delete("/{saved_job_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_saved_job(saved_job_id: str, db: Session = Depends(get_db)):
+def delete_saved_job(
+    saved_job_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     """Remove a saved job."""
-    user = get_default_user(db)
     sv = db.query(SavedJob).filter(
         SavedJob.id == saved_job_id,
-        SavedJob.user_id == user.id
+        SavedJob.user_id == current_user.id
     ).first()
     if not sv:
         raise HTTPException(status_code=404, detail="Saved job not found.")
@@ -166,11 +167,14 @@ def delete_saved_job(saved_job_id: str, db: Session = Depends(get_db)):
 
 
 @router.get("/check/{job_id}")
-def check_if_saved(job_id: str, db: Session = Depends(get_db)):
+def check_if_saved(
+    job_id: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     """Check if a specific job is already saved by the current user."""
-    user = get_default_user(db)
     sv = db.query(SavedJob).filter(
-        SavedJob.user_id == user.id,
+        SavedJob.user_id == current_user.id,
         SavedJob.job_id == job_id
     ).first()
     return {"saved": sv is not None, "saved_job_id": sv.id if sv else None, "status": sv.status if sv else None}

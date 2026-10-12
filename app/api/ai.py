@@ -1,9 +1,11 @@
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 from typing import Optional
 
 from app.services.ai_service import ai_service
 from app.core.config import settings
+from app.core.security import require_admin
+from app.models.user import User
 
 router = APIRouter(prefix="/ai", tags=["ai"])
 
@@ -19,7 +21,10 @@ class AITestResponse(BaseModel):
     response_text: str
 
 @router.post("/test", response_model=AITestResponse)
-async def test_ai_provider(body: AITestRequest):
+async def test_ai_provider(
+    body: AITestRequest,
+    admin_user: User = Depends(require_admin),
+):
     prompt = body.prompt or "Briefly introduce yourself as the AI Job Hunt Agent in 2 sentences."
     
     target_provider = body.provider.strip().lower() if (body.provider and body.provider.strip() != "string") else None
