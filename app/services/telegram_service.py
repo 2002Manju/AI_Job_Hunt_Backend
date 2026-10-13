@@ -111,9 +111,13 @@ class TelegramService:
         tracking_apply_url = f"http://localhost:8000/api/v1/jobs/click/{job.id}?user_id={user_id}"
 
         salary_line = ""
-        if job.salary_min or job.salary_max:
-            salary_min_l = round((job.salary_min or 0) / 100000, 1)  # Convert to LPA
-            salary_max_l = round((job.salary_max or 0) / 100000, 1)
+        if getattr(job, "salary_range", None):
+            salary_line = f"\n💰 <b>Salary:</b> {job.salary_range}"
+        elif getattr(job, "salary_min", None) or getattr(job, "salary_max", None):
+            min_val = getattr(job, "salary_min", 0) or 0
+            max_val = getattr(job, "salary_max", 0) or 0
+            salary_min_l = round(min_val / 100000, 1)
+            salary_max_l = round(max_val / 100000, 1)
             if salary_min_l > 0 and salary_max_l > 0:
                 salary_line = f"\n💰 <b>Salary:</b> ₹{salary_min_l}L – ₹{salary_max_l}L PA"
             elif salary_max_l > 0:
