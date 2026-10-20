@@ -39,6 +39,7 @@ class Settings(BaseSettings):
     # Agent Scheduler Settings
     AGENT_TIMEZONE: str = "Asia/Kolkata"
     AGENT_RUN_TIME: str = "08:00"
+    CRON_SECRET: Optional[str] = None
 
     # Security & Environment
     SECRET_KEY: Optional[str] = None

@@ -37,6 +37,8 @@ async def calculate_job_matches_for_resume(
         return result
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error(f"Job matching calculation error for resume '{resume_id}': {e}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Internal job matching error: {str(e)}")

@@ -27,8 +27,8 @@ async def test_job_collector(
     source_id: str = Query(default="mock", description="Source ID e.g. mock"),
     query: Optional[str] = Query(default=None, description="Search term filter"),
     location: Optional[str] = Query(default=None, description="Location filter"),
-    limit: int = Query(default=10, ge=1, le=50)
-    , admin_user: User = Depends(require_admin)
+    limit: int = Query(default=10, ge=1, le=50),
+    admin_user: User = Depends(require_admin),
 ):
     source = job_source_registry.get_source(source_id)
     if not source:

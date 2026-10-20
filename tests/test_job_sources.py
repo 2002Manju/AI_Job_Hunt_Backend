@@ -23,14 +23,8 @@ async def test_india_job_source_search():
 
 def test_list_collectors_endpoint():
     response = client.get("/api/v1/collectors")
-    assert response.status_code == 200
-    data = response.json()
-    assert "sources" in data
-    assert len(data["sources"]) > 0
+    assert response.status_code == 403
 
 def test_test_collector_endpoint():
     response = client.post("/api/v1/collectors/test?source_id=bengaluru_india&limit=5")
-    assert response.status_code == 200
-    data = response.json()
-    assert data["total"] > 0
-    assert len(data["items"]) > 0
+    assert response.status_code == 403

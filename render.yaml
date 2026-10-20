@@ -25,3 +25,9 @@
         value: gemini
       - key: AGENT_TIMEZONE
         value: Asia/Kolkata
+      - key: CORS_ORIGINS
+        value: '["https://ai-job-hunt-frontend.vercel.app","http://localhost:3000","http://127.0.0.1:3000"]'
+      - key: ENABLE_BACKGROUND_SCHEDULER
+        value: "false"
+      - key: CRON_SECRET
+        sync: false

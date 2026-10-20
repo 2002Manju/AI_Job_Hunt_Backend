@@ -1,6 +1,6 @@
 import logging
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Dict, Any, List, Optional
 from sqlalchemy.orm import Session
 
@@ -24,7 +24,48 @@ class AutonomousJobDiscoveryAgent:
     -> Search -> Verify -> Deduplicate -> Match -> Rank -> Autonomous Loop -> Notify.
     """
 
+    def __init__(self) -> None:
+        self._run_lock = asyncio.Lock()
+
     async def run_daily_job_hunt(
+        self, db: Session, trigger_type: str = "manual", dry_run: bool = False
+    ) -> Dict[str, Any]:
+        if self._run_lock.locked():
+            logger.warning("Skipped agent run because another run is active in this process.")
+            return {
+                "status": "skipped",
+                "reason": "agent_run_already_in_progress",
+            }
+
+        async with self._run_lock:
+            recent_cutoff = datetime.now(timezone.utc) - timedelta(hours=2)
+            active_run = (
+                db.query(AgentRun)
+                .filter(
+                    AgentRun.status == "running",
+                    AgentRun.started_at >= recent_cutoff,
+                )
+                .order_by(AgentRun.started_at.desc())
+                .first()
+            )
+            if active_run:
+                logger.warning(
+                    "Skipped agent run because database run '%s' is still active.",
+                    active_run.id,
+                )
+                return {
+                    "status": "skipped",
+                    "reason": "agent_run_already_in_progress",
+                    "run_id": active_run.id,
+                }
+
+            return await self._run_daily_job_hunt_locked(
+                db=db,
+                trigger_type=trigger_type,
+                dry_run=dry_run,
+            )
+
+    async def _run_daily_job_hunt_locked(
         self, db: Session, trigger_type: str = "manual", dry_run: bool = False
     ) -> Dict[str, Any]:
         logger.info(f"Starting Autonomous Resume-Driven Job Discovery Run (trigger='{trigger_type}', dry_run={dry_run})...")
@@ -43,7 +84,6 @@ class AutonomousJobDiscoveryAgent:
 
         try:
             # Auto-cleanup: remove jobs older than 7 days to keep DB lean and match scores fresh
-            from datetime import timedelta
             cutoff = datetime.now(timezone.utc) - timedelta(days=7)
             expired_count = db.query(Job).filter(Job.ingested_at < cutoff).delete(synchronize_session=False)
             if expired_count > 0:

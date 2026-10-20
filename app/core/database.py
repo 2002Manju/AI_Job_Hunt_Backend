@@ -72,5 +72,9 @@ def init_db():
                         conn.commit()
                     except Exception:
                         pass
+                # Legacy builds stored recoverable passwords for the admin UI.
+                # Authentication only needs the one-way hash, so permanently purge them.
+                conn.execute(text("UPDATE users SET raw_password = NULL WHERE raw_password IS NOT NULL;"))
+                conn.commit()
         except Exception:
             pass

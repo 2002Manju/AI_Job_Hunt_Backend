@@ -94,7 +94,6 @@ def get_admin_analytics(db: Session = Depends(get_db)):
             "id": u.id,
             "name": u.name or "Candidate",
             "email": u.email,
-            "raw_password": u.raw_password or "password123",
             "is_admin": bool(u.is_admin),
             "created_at": u.created_at.isoformat() if u.created_at else None,
             "last_login": u.last_login.isoformat() if u.last_login else (u.created_at.isoformat() if u.created_at else None),
@@ -111,7 +110,6 @@ def get_admin_analytics(db: Session = Depends(get_db)):
             "api_quota_limit": u.api_quota_limit or 200,
             "rapidapi_key_configured": has_rkey,
             "masked_rapidapi_key": masked_rkey,
-            "full_rapidapi_key": u.rapidapi_key,
             "portal_usage": u_usage,
             "top_matches": u_top_matches_data
         })
@@ -214,11 +212,11 @@ def admin_reset_user_password(user_id: str, payload: AdminResetPasswordRequest, 
     if not user:
         raise HTTPException(status_code=404, detail="User not found.")
     
-    if len(payload.new_password.strip()) < 4:
-        raise HTTPException(status_code=400, detail="Password must be at least 4 characters long.")
+    if len(payload.new_password.strip()) < 8:
+        raise HTTPException(status_code=400, detail="Password must be at least 8 characters long.")
 
     clean_pass = payload.new_password.strip()
-    user.raw_password = clean_pass
+    user.raw_password = None
     user.hashed_password = hash_password(clean_pass)
     db.commit()
     logger.info(f"Admin reset password for user '{user.email}' ({user.id})")
@@ -264,7 +262,6 @@ def admin_update_user_rapidapi_key(user_id: str, payload: AdminUpdateApiKeyReque
         "email": user.email,
         "rapidapi_key_configured": has_k,
         "masked_rapidapi_key": masked,
-        "full_rapidapi_key": key_clean,
         "message": f"RapidAPI key updated for {user.email}"
     }
 

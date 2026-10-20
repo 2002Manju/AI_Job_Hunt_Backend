@@ -1,6 +1,8 @@
 import httpx
 import logging
+import ipaddress
 from typing import Optional, List, Dict, Any
+from urllib.parse import quote_plus, urlparse
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -9,6 +11,24 @@ from app.models.job import Job
 from app.models.job_match import JobMatch
 
 logger = logging.getLogger("ai_job_hunt_backend.services.telegram")
+
+
+def resolve_application_url(job: Job) -> str:
+    """Return a public HTTP(S) application URL suitable for Telegram clients."""
+    application_url = (job.url or "").strip()
+    parsed_url = urlparse(application_url)
+    hostname = (parsed_url.hostname or "").lower()
+    host_is_public = bool(hostname) and hostname not in {"localhost", "localhost.localdomain"}
+    try:
+        host_is_public = host_is_public and ipaddress.ip_address(hostname).is_global
+    except ValueError:
+        pass
+    if parsed_url.scheme in {"http", "https"} and host_is_public:
+        return application_url
+
+    search_terms = quote_plus(f"{job.company} {job.title} {job.location or ''} jobs")
+    return f"https://www.google.com/search?q={search_terms}"
+
 
 class TelegramService:
     """Service for dispatching Telegram Bot notifications and daily job digests."""
@@ -21,7 +41,13 @@ class TelegramService:
     def _get_api_url(self) -> str:
         return f"https://api.telegram.org/bot{self.bot_token}/sendMessage"
 
-    async def send_message(self, text: str, parse_mode: str = "HTML", chat_id: Optional[str] = None) -> bool:
+    async def send_message(
+        self,
+        text: str,
+        parse_mode: str = "HTML",
+        chat_id: Optional[str] = None,
+        reply_markup: Optional[Dict[str, Any]] = None,
+    ) -> bool:
         """Sends a message via Telegram Bot API."""
         dest_chat_id = chat_id or self.chat_id
         if not self.bot_token or not dest_chat_id:
@@ -36,6 +62,8 @@ class TelegramService:
                     "parse_mode": parse_mode,
                     "disable_web_page_preview": False
                 }
+                if reply_markup:
+                    payload["reply_markup"] = reply_markup
                 response = await client.post(self._get_api_url(), json=payload)
                 if response.status_code == 200:
                     logger.info(f"Successfully dispatched Telegram notification to chat '{dest_chat_id}'.")
@@ -107,8 +135,10 @@ class TelegramService:
             portal_name = f"{job.company} Career Portal"
             portal_emoji = "🏢"
 
-        # Direct application click tracking URL
-        tracking_apply_url = f"http://localhost:8000/api/v1/jobs/click/{job.id}?user_id={user_id}"
+        # Telegram clients cannot open a localhost URL from the deployed bot.
+        # Prefer the employer's public application URL and provide a safe search fallback.
+        application_url = resolve_application_url(job)
+        tracking_apply_url = application_url
 
         salary_line = ""
         if getattr(job, "salary_range", None):
@@ -139,10 +169,23 @@ class TelegramService:
             f"🔗 <a href='{tracking_apply_url}'><b>Click Here to Apply on {portal_name}</b></a>"
         )
 
-        sent = await self.send_message(card_html, chat_id=target_chat_id)
+        apply_button = {
+            "inline_keyboard": [[
+                {"text": f"Apply on {portal_name}", "url": application_url}
+            ]]
+        }
+        sent = await self.send_message(
+            card_html,
+            chat_id=target_chat_id,
+            reply_markup=apply_button,
+        )
         if not sent and target_chat_id != self.chat_id:
             logger.info("User-specific Telegram chat_id failed. Retrying with default TELEGRAM_CHAT_ID fallback...")
-            sent = await self.send_message(card_html, chat_id=self.chat_id)
+            sent = await self.send_message(
+                card_html,
+                chat_id=self.chat_id,
+                reply_markup=apply_button,
+            )
 
         if sent:
             notif = Notification(

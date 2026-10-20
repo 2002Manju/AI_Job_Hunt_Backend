@@ -145,3 +145,24 @@ def require_admin(current_user: User = Depends(get_current_user)) -> User:
             detail="Administrator access is required.",
         )
     return current_user
+
+
+def require_scheduler_secret(
+    x_cron_secret: Optional[str] = Header(None, alias="X-Cron-Secret"),
+) -> None:
+    """Authenticate external schedulers without using an expiring user token."""
+    expected_secret = settings.CRON_SECRET
+    if not expected_secret or len(expected_secret) < 32:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="External scheduler is not configured.",
+        )
+
+    if not x_cron_secret or not secrets.compare_digest(
+        x_cron_secret.encode("utf-8"),
+        expected_secret.encode("utf-8"),
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid scheduler credential.",
+        )

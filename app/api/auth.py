@@ -58,8 +58,8 @@ class RapidApiKeyRequest(BaseModel):
 
 
 class ResetPasswordRequest(BaseModel):
-    email: str
-    new_password: Optional[str] = None
+    current_password: str
+    new_password: str
 
 
 class TestPortalsRequest(BaseModel):
@@ -70,23 +70,27 @@ class TestPortalsRequest(BaseModel):
 # ---------- Endpoints ----------
 
 @router.post("/reset-password")
-def reset_password(payload: ResetPasswordRequest, db: Session = Depends(get_db)):
-    """Reset password or update password for candidate user account."""
-    email_clean = payload.email.strip().lower()
-    user = db.query(User).filter(User.email == email_clean).first()
-    if not user:
-        raise HTTPException(status_code=404, detail="No candidate account found with this email address.")
+def reset_password(
+    payload: ResetPasswordRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Change the authenticated user's password after verifying the current password."""
+    if not verify_password(payload.current_password, current_user.hashed_password or ""):
+        raise HTTPException(status_code=400, detail="Current password is incorrect.")
 
-    new_pass = payload.new_password if (payload.new_password and payload.new_password.strip()) else "password123"
-    user.hashed_password = hash_password(new_pass)
-    user.raw_password = new_pass
+    new_pass = payload.new_password.strip()
+    if len(new_pass) < 8:
+        raise HTTPException(status_code=400, detail="New password must be at least 8 characters long.")
+    current_user.hashed_password = hash_password(new_pass)
+    current_user.raw_password = None
     db.commit()
 
-    logger.info(f"Password reset successfully for user '{email_clean}'")
+    logger.info(f"Password changed successfully for user '{current_user.email}'")
     return {
         "status": "success",
-        "message": f"Password reset successfully! You can now log in with your updated password.",
-        "email": email_clean
+        "message": "Password changed successfully.",
+        "email": current_user.email,
     }
 
 @router.post("/signup", response_model=AuthTokenResponse, status_code=status.HTTP_201_CREATED)
@@ -95,6 +99,8 @@ def signup(payload: SignUpRequest, db: Session = Depends(get_db)):
     email_clean = payload.email.strip().lower()
     if not email_clean or "@" not in email_clean:
         raise HTTPException(status_code=400, detail="Invalid email address.")
+    if len(payload.password) < 8:
+        raise HTTPException(status_code=400, detail="Password must be at least 8 characters long.")
 
     existing = db.query(User).filter(User.email == email_clean).first()
     if existing:
@@ -104,7 +110,7 @@ def signup(payload: SignUpRequest, db: Session = Depends(get_db)):
         name=payload.name.strip(),
         email=email_clean,
         hashed_password=hash_password(payload.password),
-        raw_password=payload.password,
+        raw_password=None,
         last_login=datetime.now(timezone.utc)
     )
     db.add(new_user)
