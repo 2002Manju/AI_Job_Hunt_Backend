@@ -7,11 +7,11 @@ specifically for Indian startups, scale-ups, mid-market tech companies, and tech
 
 import httpx
 from typing import List, Optional
-from datetime import datetime, timezone
 import logging
 
 from app.collectors.base import AbstractJobSource
 from app.schemas.job import NormalizedJob
+from app.collectors.date_utils import parse_posted_at
 
 logger = logging.getLogger(__name__)
 
@@ -86,7 +86,7 @@ class LeverIndiaJobSource(AbstractJobSource):
                             description=description,
                             application_url=apply_url,
                             experience_level="MID",
-                            posted_at=datetime.now(timezone.utc)
+                            posted_at=parse_posted_at(item.get("createdAt"))
                         )
                         all_jobs.append(job)
 

@@ -3,11 +3,11 @@ import hashlib
 import logging
 import re
 from typing import List, Optional
-from datetime import datetime, timezone
 
 from app.collectors.base import AbstractJobSource
 from app.schemas.job import NormalizedJob
 from app.core.config import settings
+from app.collectors.date_utils import parse_posted_at
 
 logger = logging.getLogger("ai_job_hunt_backend.collectors.indeed")
 
@@ -55,16 +55,17 @@ class IndeedJobCollector(AbstractJobSource):
         self,
         query: Optional[str] = None,
         location: Optional[str] = None,
-        limit: int = 20
+        limit: int = 20,
+        api_key: Optional[str] = None,
     ) -> List[NormalizedJob]:
-        api_key = settings.RAPIDAPI_KEY
-        if not api_key:
+        effective_key = api_key or settings.RAPIDAPI_KEY
+        if not effective_key:
             logger.error("RAPIDAPI_KEY not set. Indeed collector disabled.")
             return []
 
         headers = {
             "X-RapidAPI-Host": "indeed-scraper-api.p.rapidapi.com",
-            "X-RapidAPI-Key": api_key,
+            "X-RapidAPI-Key": effective_key,
             "Content-Type": "application/json"
         }
 
@@ -77,7 +78,7 @@ class IndeedJobCollector(AbstractJobSource):
                 "query": search_query,
                 "location": search_location,
                 "country": "in",
-                "fromDays": "7"
+                "fromDays": "2"
             }
         }
 
@@ -131,7 +132,13 @@ class IndeedJobCollector(AbstractJobSource):
                         currency="INR",
                         description=f"[Source: Indeed India]\n\n{clean_desc[:1000] if clean_desc else title}",
                         skills_required=[search_query, "Software Engineering"],
-                        posted_at=datetime.now(timezone.utc),
+                        posted_at=parse_posted_at(
+                            item.get("datePosted")
+                            or item.get("posted_at")
+                            or item.get("pubDate")
+                            or item.get("formattedRelativeTime")
+                            or item.get("date")
+                        ),
                         application_url=apply_url,
                         content_hash=content_hash
                     )

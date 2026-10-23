@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from app.collectors.base import AbstractJobSource
 from app.schemas.job import NormalizedJob
 from app.core.config import settings
+from app.collectors.date_utils import parse_posted_at
 
 logger = logging.getLogger("ai_job_hunt_backend.collectors.jsearch")
 
@@ -96,11 +97,10 @@ class JSearchCollector(AbstractJobSource):
                             is_remote = bool(item.get("job_is_remote", False))
                             job_publisher = item.get("job_publisher", "JSearch")
                             source_job_id = item.get("job_id", "") or hashlib.md5(f"{company}:{title}:{location_str}".encode()).hexdigest()[:12]
-                            posted_ts = item.get("job_posted_at_timestamp")
-                            try:
-                                posted_at = datetime.fromtimestamp(int(posted_ts), tz=timezone.utc) if posted_ts else datetime.now(timezone.utc)
-                            except Exception:
-                                posted_at = datetime.now(timezone.utc)
+                            posted_at = parse_posted_at(
+                                item.get("job_posted_at_timestamp")
+                                or item.get("job_posted_at_datetime_utc")
+                            )
                             highlights = item.get("job_highlights", {}) or {}
                             skills_raw = (highlights.get("Qualifications", []) or [])[:6]
                             salary_min = item.get("job_min_salary")

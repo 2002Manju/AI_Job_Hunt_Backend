@@ -4,13 +4,13 @@ Fetches startup jobs from Wellfound's public job search.
 """
 import logging
 import httpx
-from datetime import datetime, timezone
 from typing import List, Optional
 from bs4 import BeautifulSoup
 import hashlib
 
 from app.collectors.base import AbstractJobSource
 from app.schemas.job import NormalizedJob
+from app.collectors.date_utils import parse_posted_at
 
 logger = logging.getLogger("ai_job_hunt_backend.collectors.wellfound")
 
@@ -82,6 +82,7 @@ class WellfoundCollector(AbstractJobSource):
                             company_el = card.select_one('[class*="company"], [class*="startup"]')
                             location_el = card.select_one('[class*="location"], [class*="remote"]')
                             link_el = card.select_one('a[href*="/jobs/"], a[href*="/role/"]')
+                            date_el = card.select_one("time[datetime], time, [class*='posted']")
 
                             title = title_el.get_text(strip=True) if title_el else search_query
                             company = company_el.get_text(strip=True) if company_el else "Wellfound Startup"
@@ -112,7 +113,10 @@ class WellfoundCollector(AbstractJobSource):
                                 currency="INR",
                                 description=f"[Source: Wellfound (AngelList Talent)]\n\nStartup job: {title} at {company}. Apply directly on Wellfound for equity + salary opportunities.",
                                 skills_required=[],
-                                posted_at=datetime.now(timezone.utc),
+                                posted_at=parse_posted_at(
+                                    date_el.get("datetime") if date_el and date_el.has_attr("datetime")
+                                    else date_el.get_text(strip=True) if date_el else None
+                                ),
                                 application_url=apply_url,
                                 content_hash=content_hash,
                             ))

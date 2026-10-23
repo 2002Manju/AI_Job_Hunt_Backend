@@ -9,6 +9,8 @@ from app.schemas.job import NormalizedJob, JobListResponse
 from app.services.ingestion import job_ingestion_service
 from app.models.user import User
 from app.core.security import get_current_user
+from app.collectors.date_utils import freshness_cutoff
+from app.core.config import settings
 
 router = APIRouter(prefix="/jobs", tags=["jobs"])
 
@@ -64,7 +66,10 @@ def list_jobs(
     db: Session = Depends(get_db)
 ):
     """Retrieve paginated jobs with portal filtering (Naukri, LinkedIn, Indeed, Foundit)."""
-    q = db.query(Job)
+    q = db.query(Job).filter(
+        Job.posted_at.isnot(None),
+        Job.posted_at >= freshness_cutoff(settings.MAX_JOB_AGE_DAYS),
+    )
 
     if source_id and source_id != "all":
         q = q.filter(Job.source_id.ilike(f"%{source_id.strip()}%"))

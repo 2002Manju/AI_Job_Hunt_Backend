@@ -3,6 +3,7 @@ import logging
 import ipaddress
 from typing import Optional, List, Dict, Any
 from urllib.parse import quote_plus, urlparse
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -93,7 +94,10 @@ class TelegramService:
             Notification.channel == "telegram",
             (
                 (Notification.job_id == job.id) |
-                ((Job.company == job.company) & (Job.title == job.title))
+                (
+                    (func.lower(func.trim(Job.company)) == (job.company or "").casefold().strip())
+                    & (func.lower(func.trim(Job.title)) == (job.title or "").casefold().strip())
+                )
             )
         ).first()
 

@@ -11,6 +11,8 @@ from app.models.job_match import JobMatch
 from app.models.saved_job import SavedJob
 from app.services.matching.scorer import deterministic_scorer
 from app.agents.resume_agent import resume_agent
+from app.collectors.date_utils import freshness_cutoff
+from app.core.config import settings
 
 logger = logging.getLogger("ai_job_hunt_backend.matching.engine")
 
@@ -60,7 +62,10 @@ class MatchingEngine:
         excluded_comps = set(c.lower().strip() for s in [preference.excluded_companies if preference else []] for c in (s or []))
         excluded_locs = set(l.lower().strip() for s in [preference.excluded_locations if preference else []] for l in (s or []))
 
-        all_jobs = db.query(Job).all()
+        all_jobs = db.query(Job).filter(
+            Job.posted_at.isnot(None),
+            Job.posted_at >= freshness_cutoff(settings.MAX_JOB_AGE_DAYS),
+        ).all()
         matched_count = 0
         skipped_excluded = 0
 

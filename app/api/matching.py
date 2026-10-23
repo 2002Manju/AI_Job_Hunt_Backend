@@ -14,6 +14,8 @@ from app.schemas.job import NormalizedJob
 from app.services.matching.engine import matching_engine
 from app.models.user import User
 from app.core.security import get_current_user
+from app.collectors.date_utils import freshness_cutoff
+from app.core.config import settings
 
 logger = logging.getLogger("ai_job_hunt_backend.matching.api")
 
@@ -87,17 +89,27 @@ async def get_job_matches_for_resume(
             pref = db.query(JobPreference).filter(JobPreference.user_id == resume.user_id).first()
         min_score = pref.min_match_score if (pref and pref.min_match_score is not None) else 50
 
-    matches = db.query(JobMatch).filter(
+    matches = db.query(JobMatch).join(Job, Job.id == JobMatch.job_id).filter(
         (JobMatch.resume_id == resume_id) | (JobMatch.candidate_profile_id == profile.id),
         JobMatch.overall_score >= float(min_score),
-        JobMatch.recommendation != "SKIP"
+        JobMatch.recommendation != "SKIP",
+        Job.posted_at.isnot(None),
+        Job.posted_at >= freshness_cutoff(settings.MAX_JOB_AGE_DAYS),
     ).order_by(JobMatch.overall_score.desc()).all()
 
     items = []
+    seen_job_keys = set()
     for m in matches:
         job = db.query(Job).filter(Job.id == m.job_id).first()
         if not job:
             continue
+        job_key = (
+            (job.company or "").casefold().strip(),
+            (job.title or "").casefold().strip(),
+        )
+        if job_key in seen_job_keys:
+            continue
+        seen_job_keys.add(job_key)
 
         breakdown = ScoreBreakdown(
             technical_skill_score=m.skill_score or 0.0,

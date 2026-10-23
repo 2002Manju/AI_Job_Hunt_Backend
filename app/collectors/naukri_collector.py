@@ -2,11 +2,11 @@ import httpx
 import hashlib
 import logging
 from typing import List, Optional
-from datetime import datetime, timezone
 
 from app.collectors.base import AbstractJobSource
 from app.schemas.job import NormalizedJob
 from app.core.config import settings
+from app.collectors.date_utils import parse_posted_at
 
 logger = logging.getLogger("ai_job_hunt_backend.collectors.naukri")
 
@@ -159,7 +159,13 @@ class NaukriJobCollector(AbstractJobSource):
                         currency="INR",
                         description=desc_full,
                         skills_required=[search_keyword, "Software Engineering"],
-                        posted_at=datetime.now(timezone.utc),
+                        posted_at=parse_posted_at(
+                            item.get("postedDate")
+                            or item.get("posted_at")
+                            or item.get("datePosted")
+                            or item.get("createdAt")
+                            or item.get("footerPlaceholderLabel")
+                        ),
                         application_url=apply_url,
                         content_hash=content_hash
                     )

@@ -10,6 +10,8 @@ from app.models.job import Job
 from app.models.candidate_profile import CandidateProfile
 from app.models.job_preference import JobPreference
 from app.schemas.job import NormalizedJob
+from app.collectors.date_utils import is_fresh_posting
+from app.core.config import settings
 
 logger = logging.getLogger("ai_job_hunt_backend.ingestion")
 
@@ -158,6 +160,7 @@ class JobIngestionService:
         fetched_count = len(raw_jobs)
         inserted_count = 0
         skipped_count = 0
+        skipped_stale_count = 0
 
         # Query only rows that can duplicate this batch instead of loading the
         # entire jobs table into Python on every ingestion run.
@@ -199,6 +202,11 @@ class JobIngestionService:
 
         new_job_models = []
         for raw_job in raw_jobs:
+            if not is_fresh_posting(raw_job.posted_at, settings.MAX_JOB_AGE_DAYS):
+                skipped_count += 1
+                skipped_stale_count += 1
+                continue
+
             content_hash = raw_job.content_hash or compute_content_hash(raw_job)
             fingerprint = f"{(raw_job.company or '').lower().strip()}:{(raw_job.title or '').lower().strip()}:{(raw_job.location or '').lower().strip()}"
             
@@ -209,15 +217,6 @@ class JobIngestionService:
             ):
                 skipped_count += 1
                 continue
-
-            # Strict Freshness Gatekeeper (Max 14 Days Old)
-            if raw_job.posted_at:
-                from datetime import datetime, timezone, timedelta
-                now = datetime.now(timezone.utc)
-                posted = raw_job.posted_at if raw_job.posted_at.tzinfo else raw_job.posted_at.replace(tzinfo=timezone.utc)
-                if (now - posted) > timedelta(days=14):
-                    skipped_count += 1
-                    continue
 
             cleaned_desc = clean_text_or_html(raw_job.description)
 
@@ -270,7 +269,8 @@ class JobIngestionService:
             "source_name": source.source_name,
             "fetched": fetched_count,
             "inserted": inserted_count,
-            "skipped_duplicates": skipped_count
+            "skipped_duplicates": skipped_count - skipped_stale_count,
+            "skipped_stale_or_unknown": skipped_stale_count,
         }
 
     async def ingest_all(
@@ -286,6 +286,7 @@ class JobIngestionService:
         total_fetched = 0
         total_inserted = 0
         total_skipped = 0
+        total_stale = 0
 
         active_sources = self.registry.get_all()
 
@@ -319,6 +320,7 @@ class JobIngestionService:
                 total_fetched += res["fetched"]
                 total_inserted += res["inserted"]
                 total_skipped += res["skipped_duplicates"]
+                total_stale += res["skipped_stale_or_unknown"]
             except Exception as e:
                 results.append({
                     "source_id": source_id,
@@ -326,7 +328,8 @@ class JobIngestionService:
                     "error": str(e),
                     "fetched": 0,
                     "inserted": 0,
-                    "skipped_duplicates": 0
+                    "skipped_duplicates": 0,
+                    "skipped_stale_or_unknown": 0,
                 })
 
         return {
@@ -335,6 +338,7 @@ class JobIngestionService:
             "total_fetched": total_fetched,
             "total_inserted": total_inserted,
             "total_skipped_duplicates": total_skipped,
+            "total_skipped_stale_or_unknown": total_stale,
             "sources_detail": results
         }
 

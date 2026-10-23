@@ -2,7 +2,6 @@ import httpx
 import hashlib
 import logging
 from typing import List, Optional
-from datetime import datetime, timezone
 
 from app.collectors.base import AbstractJobSource
 from app.schemas.job import NormalizedJob
@@ -118,7 +117,7 @@ class IndiaJobsCollector(AbstractJobSource):
                 currency="INR",
                 description=item["description"],
                 skills_required=item["skills"],
-                posted_at=datetime.now(timezone.utc),
+                posted_at=None,
                 application_url=item["url"],
                 content_hash=content_hash
             )

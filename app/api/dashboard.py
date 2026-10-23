@@ -14,6 +14,8 @@ from app.models.agent_run import AgentRun
 from app.models.user import User
 from app.collectors.registry import job_source_registry
 from app.core.security import get_current_user
+from app.collectors.date_utils import freshness_cutoff
+from app.core.config import settings
 
 router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 
@@ -41,12 +43,19 @@ def get_dashboard_stats(
     user_resume_ids = [r.id for r in candidate_resumes]
 
     total_resumes = len(candidate_resumes)
-    total_jobs = db.query(Job).count()  # Total pooled jobs available
+    fresh_cutoff = freshness_cutoff(settings.MAX_JOB_AGE_DAYS)
+    fresh_jobs = db.query(Job).filter(
+        Job.posted_at.isnot(None),
+        Job.posted_at >= fresh_cutoff,
+    )
+    total_jobs = fresh_jobs.count()
 
     if user_resume_ids:
-        total_matches = db.query(JobMatch).filter(
+        total_matches = db.query(JobMatch).join(Job, Job.id == JobMatch.job_id).filter(
             JobMatch.resume_id.in_(user_resume_ids),
-            JobMatch.overall_score >= 75.0
+            JobMatch.overall_score >= 75.0,
+            Job.posted_at.isnot(None),
+            Job.posted_at >= fresh_cutoff,
         ).count()
     else:
         total_matches = 0
@@ -55,14 +64,14 @@ def get_dashboard_stats(
     total_applications = db.query(SavedJob).filter(SavedJob.user_id == target_user_id).count()
 
     # Portal breakdown counts (global pool)
-    naukri_count = db.query(Job).filter(Job.source_id.ilike("%naukri%")).count()
-    linkedin_count = db.query(Job).filter(Job.source_id.ilike("%linkedin%")).count()
-    indeed_count = db.query(Job).filter(Job.source_id.ilike("%indeed%") | Job.source_id.ilike("%jsearch%")).count()
-    greenhouse_count = db.query(Job).filter(Job.source_id.ilike("%greenhouse%")).count()
-    lever_count = db.query(Job).filter(Job.source_id.ilike("%lever%")).count()
-    wellfound_count = db.query(Job).filter(Job.source_id.ilike("%wellfound%")).count()
-    foundit_count = db.query(Job).filter(Job.source_id.ilike("%foundit%")).count()
-    direct_count = db.query(Job).filter(Job.source_id.ilike("%bengaluru%") | Job.source_id.ilike("%direct%")).count()
+    naukri_count = fresh_jobs.filter(Job.source_id.ilike("%naukri%")).count()
+    linkedin_count = fresh_jobs.filter(Job.source_id.ilike("%linkedin%")).count()
+    indeed_count = fresh_jobs.filter(Job.source_id.ilike("%indeed%") | Job.source_id.ilike("%jsearch%")).count()
+    greenhouse_count = fresh_jobs.filter(Job.source_id.ilike("%greenhouse%")).count()
+    lever_count = fresh_jobs.filter(Job.source_id.ilike("%lever%")).count()
+    wellfound_count = fresh_jobs.filter(Job.source_id.ilike("%wellfound%")).count()
+    foundit_count = fresh_jobs.filter(Job.source_id.ilike("%foundit%")).count()
+    direct_count = fresh_jobs.filter(Job.source_id.ilike("%bengaluru%") | Job.source_id.ilike("%direct%")).count()
 
     active_sources = job_source_registry.list_sources()
 
@@ -101,19 +110,30 @@ def get_dashboard_stats(
     if user_resume_ids:
         top_matches = (
             db.query(JobMatch)
+            .join(Job, Job.id == JobMatch.job_id)
             .filter(
                 JobMatch.resume_id.in_(user_resume_ids),
-                JobMatch.overall_score >= 70.0
+                JobMatch.overall_score >= 70.0,
+                Job.posted_at.isnot(None),
+                Job.posted_at >= fresh_cutoff,
             )
             .order_by(JobMatch.overall_score.desc())
             .limit(5)
             .all()
         )
 
+        seen_top_jobs = set()
         for match in top_matches:
             job = db.query(Job).filter(Job.id == match.job_id).first()
             resume = db.query(Resume).filter(Resume.id == match.resume_id).first()
             if job:
+                job_key = (
+                    (job.company or "").casefold().strip(),
+                    (job.title or "").casefold().strip(),
+                )
+                if job_key in seen_top_jobs:
+                    continue
+                seen_top_jobs.add(job_key)
                 top_matches_data.append({
                     "match_id": match.id,
                     "overall_score": match.overall_score,
@@ -137,7 +157,7 @@ def get_dashboard_stats(
 
     user = db.query(User).filter(User.id == target_user_id).first()
     raw_usage = (user.portal_usage if user and isinstance(user.portal_usage, dict) else {})
-    wellfound_count = db.query(Job).filter(Job.source_id.ilike("%wellfound%")).count()
+    wellfound_count = fresh_jobs.filter(Job.source_id.ilike("%wellfound%")).count()
     jsearch_used = raw_usage.get("jsearch", min(200, total_jobs * 2))
     naukri_used = raw_usage.get("naukri", min(50, naukri_count))
     linkedin_used = raw_usage.get("linkedin", min(20, linkedin_count))

@@ -13,6 +13,7 @@ from app.services.ingestion import job_ingestion_service
 from app.services.matching.engine import matching_engine
 from app.services.telegram_service import telegram_service
 from app.services.query_generator import query_generator
+from app.core.config import settings
 
 logger = logging.getLogger("ai_job_hunt_backend.agents.job_hunt")
 
@@ -145,9 +146,18 @@ class AutonomousJobDiscoveryAgent:
 
                 # Step 4: Dispatch High-Quality Matches (Score >= 70) to Telegram (Mixed Portal Selection, max 15 daily)
                 if not dry_run:
+                    fresh_cutoff = datetime.now(timezone.utc) - timedelta(
+                        days=settings.MAX_JOB_AGE_DAYS
+                    )
                     all_high_matches = (
                         db.query(JobMatch)
-                        .filter(JobMatch.resume_id == resume.id, JobMatch.overall_score >= 80.0)
+                        .join(Job, Job.id == JobMatch.job_id)
+                        .filter(
+                            JobMatch.resume_id == resume.id,
+                            JobMatch.overall_score >= 80.0,
+                            Job.posted_at.isnot(None),
+                            Job.posted_at >= fresh_cutoff,
+                        )
                         .order_by(JobMatch.overall_score.desc())
                         .all()
                     )
@@ -221,12 +231,22 @@ class AutonomousJobDiscoveryAgent:
 
             top_skill_gaps = skill_gap_counter.most_common(5)
 
-            # Gather digest stats per user and send Daily Digest at 9 PM slot only
-            if not dry_run and (trigger_type == "scheduled" or True):
+            # Send the daily digest only during the 9 PM IST scheduled run.
+            from zoneinfo import ZoneInfo
+            scheduler_hour = datetime.now(ZoneInfo(settings.AGENT_TIMEZONE)).hour
+            if not dry_run and trigger_type == "scheduler" and scheduler_hour == 21:
                 for resume in resumes:
                     user_high = (
                         db.query(JobMatch)
-                        .filter(JobMatch.resume_id == resume.id, JobMatch.overall_score >= 80.0)
+                        .join(Job, Job.id == JobMatch.job_id)
+                        .filter(
+                            JobMatch.resume_id == resume.id,
+                            JobMatch.overall_score >= 80.0,
+                            Job.posted_at.isnot(None),
+                            Job.posted_at >= datetime.now(timezone.utc) - timedelta(
+                                days=settings.MAX_JOB_AGE_DAYS
+                            ),
+                        )
                         .all()
                     )
                     top_jobs_today = []

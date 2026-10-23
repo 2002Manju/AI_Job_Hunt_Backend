@@ -2,11 +2,11 @@
 import hashlib
 import logging
 from typing import List, Optional
-from datetime import datetime, timezone
 
 from app.collectors.base import AbstractJobSource
 from app.schemas.job import NormalizedJob
 from app.core.config import settings
+from app.collectors.date_utils import parse_posted_at
 
 logger = logging.getLogger("ai_job_hunt_backend.collectors.foundit")
 
@@ -55,16 +55,17 @@ class FounditJobCollector(AbstractJobSource):
         self,
         query: Optional[str] = None,
         location: Optional[str] = None,
-        limit: int = 20
+        limit: int = 20,
+        api_key: Optional[str] = None,
     ) -> List[NormalizedJob]:
-        api_key = settings.RAPIDAPI_KEY
-        if not api_key:
+        effective_key = api_key or settings.RAPIDAPI_KEY
+        if not effective_key:
             logger.error("RAPIDAPI_KEY not set. Foundit collector disabled.")
             return []
 
         headers = {
             "X-RapidAPI-Host": "foundit-jobs-api.p.rapidapi.com",
-            "X-RapidAPI-Key": api_key
+            "X-RapidAPI-Key": effective_key
         }
 
         # Targeted fields: Title, Location, Skills
@@ -142,7 +143,12 @@ class FounditJobCollector(AbstractJobSource):
                             currency="INR",
                             description=f"[Source: Foundit (Monster India)]\n\n{description}",
                             skills_required=[search_title, search_skills],
-                            posted_at=datetime.now(timezone.utc),
+                            posted_at=parse_posted_at(
+                                item.get("date_posted")
+                                or item.get("posted_at")
+                                or item.get("created_at")
+                                or item.get("published_at")
+                            ),
                             application_url=apply_url,
                             content_hash=content_hash
                         )

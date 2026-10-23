@@ -15,6 +15,7 @@ class Settings(BaseSettings):
         "http://localhost:3000",
         "http://127.0.0.1:3000",
         "https://ai-job-hunt-frontend.vercel.app",
+        "https://aijobhuntr.vercel.app",
     ]
 
     @field_validator("CORS_ORIGINS", mode="before")
@@ -58,6 +59,7 @@ class Settings(BaseSettings):
     # Agent Scheduler Settings
     AGENT_TIMEZONE: str = "Asia/Kolkata"
     AGENT_RUN_TIME: str = "08:00"
+    MAX_JOB_AGE_DAYS: int = 2
     CRON_SECRET: Optional[str] = None
 
     # Security & Environment

@@ -3,11 +3,11 @@ import hashlib
 import logging
 import re
 from typing import List, Optional
-from datetime import datetime, timezone
 
 from app.collectors.base import AbstractJobSource
 from app.schemas.job import NormalizedJob
 from app.core.config import settings
+from app.collectors.date_utils import parse_posted_at
 
 logger = logging.getLogger("ai_job_hunt_backend.collectors.linkedin")
 
@@ -115,13 +115,11 @@ class LinkedInJobCollector(AbstractJobSource):
                     source_job_id = str(item.get("id") or hashlib.md5(f"{company}:{title}:{apply_url}".encode()).hexdigest()[:12])
                     content_hash = self._compute_hash(company, title, loc_str)
 
-                    posted_date_str = item.get("date_posted") or item.get("date_created")
-                    posted_at = datetime.now(timezone.utc)
-                    if posted_date_str:
-                        try:
-                            posted_at = datetime.fromisoformat(posted_date_str.replace("Z", "+00:00"))
-                        except Exception:
-                            pass
+                    posted_at = parse_posted_at(
+                        item.get("date_posted")
+                        or item.get("date_created")
+                        or item.get("posted_at")
+                    )
 
                     normalized = NormalizedJob(
                         source_id=self.source_id,

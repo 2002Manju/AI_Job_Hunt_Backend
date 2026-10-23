@@ -2,10 +2,10 @@ import httpx
 import hashlib
 import logging
 from typing import List, Optional
-from datetime import datetime, timezone
 
 from app.collectors.base import AbstractJobSource
 from app.schemas.job import NormalizedJob
+from app.collectors.date_utils import parse_posted_at
 
 logger = logging.getLogger("ai_job_hunt_backend.collectors.greenhouse_india")
 
@@ -97,7 +97,7 @@ class GreenhouseIndiaJobSource(AbstractJobSource):
                             currency="INR",
                             description=f"Live Software Engineering opening at {comp_display} in {loc_name}. Apply directly on official Greenhouse portal: {apply_url}",
                             skills_required=["Python", "FastAPI", "Fullstack", "React", "Node.js", "SQL", "Cloud"],
-                            posted_at=datetime.now(timezone.utc),
+                            posted_at=parse_posted_at(item.get("updated_at")),
                             application_url=apply_url,
                             content_hash=content_hash
                         )
