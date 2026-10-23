@@ -1,5 +1,5 @@
 from datetime import datetime, timezone
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, Mock
 
 import pytest
 from fastapi.testclient import TestClient
@@ -8,10 +8,12 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.agents.job_hunt_agent import AutonomousJobDiscoveryAgent, job_hunt_agent
+from app.api.agent import scheduled_agent_runner
 from app.core.config import settings
 from app.core.database import get_db
 from app.main import app
 from app.models.agent_run import AgentRun
+from app.services.scheduled_agent_runner import ScheduledAgentRunner
 
 VALID_SECRET = "scheduler-secret-with-at-least-32-characters"
 
@@ -57,20 +59,14 @@ def test_scheduled_run_rejects_invalid_credentials(
     assert response.json()["detail"] == "Invalid scheduler credential."
 
 
-def test_scheduled_run_uses_scheduler_trigger(
+def test_scheduled_run_returns_immediately_after_starting_worker(
     scheduler_client,
     monkeypatch,
 ):
-    client, fake_db = scheduler_client
+    client, _ = scheduler_client
     monkeypatch.setattr(settings, "CRON_SECRET", VALID_SECRET)
-    runner = AsyncMock(
-        return_value={
-            "status": "success",
-            "trigger_type": "scheduler",
-            "dry_run": False,
-        }
-    )
-    monkeypatch.setattr(job_hunt_agent, "run_daily_job_hunt", runner)
+    start = Mock(return_value=True)
+    monkeypatch.setattr(scheduled_agent_runner, "try_start", start)
 
     response = client.post(
         "/api/v1/agent/scheduled-run",
@@ -78,13 +74,53 @@ def test_scheduled_run_uses_scheduler_trigger(
         json={},
     )
 
-    assert response.status_code == 200
-    assert response.json()["trigger_type"] == "scheduler"
-    runner.assert_awaited_once_with(
+    assert response.status_code == 202
+    assert response.json() == {
+        "status": "accepted",
+        "message": "Scheduled agent run started in the background.",
+    }
+    start.assert_called_once_with()
+
+
+def test_scheduled_run_skips_overlapping_worker(
+    scheduler_client,
+    monkeypatch,
+):
+    client, _ = scheduler_client
+    monkeypatch.setattr(settings, "CRON_SECRET", VALID_SECRET)
+    monkeypatch.setattr(scheduled_agent_runner, "try_start", Mock(return_value=False))
+
+    response = client.post(
+        "/api/v1/agent/scheduled-run",
+        headers={"X-Cron-Secret": VALID_SECRET},
+        json={},
+    )
+
+    assert response.status_code == 202
+    assert response.json() == {
+        "status": "skipped",
+        "reason": "agent_run_already_in_progress",
+    }
+
+
+def test_scheduled_worker_uses_and_closes_its_own_database_session(monkeypatch):
+    fake_db = Mock()
+    run = AsyncMock(return_value={"status": "success"})
+    monkeypatch.setattr("app.services.scheduled_agent_runner.SessionLocal", lambda: fake_db)
+    monkeypatch.setattr(job_hunt_agent, "run_daily_job_hunt", run)
+    runner = ScheduledAgentRunner()
+    runner._running = True
+
+    runner._run()
+
+    run.assert_awaited_once_with(
         db=fake_db,
         trigger_type="scheduler",
         dry_run=False,
     )
+    fake_db.close.assert_called_once_with()
+    assert runner.is_running is False
+    assert runner.last_result == {"status": "success"}
 
 
 @pytest.mark.asyncio

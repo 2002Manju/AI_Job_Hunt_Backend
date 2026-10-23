@@ -1,5 +1,5 @@
 import logging
-import asyncio
+import threading
 from datetime import datetime, timedelta, timezone
 from typing import Dict, Any, List, Optional
 from sqlalchemy.orm import Session
@@ -25,19 +25,19 @@ class AutonomousJobDiscoveryAgent:
     """
 
     def __init__(self) -> None:
-        self._run_lock = asyncio.Lock()
+        self._run_lock = threading.Lock()
 
     async def run_daily_job_hunt(
         self, db: Session, trigger_type: str = "manual", dry_run: bool = False
     ) -> Dict[str, Any]:
-        if self._run_lock.locked():
+        if not self._run_lock.acquire(blocking=False):
             logger.warning("Skipped agent run because another run is active in this process.")
             return {
                 "status": "skipped",
                 "reason": "agent_run_already_in_progress",
             }
 
-        async with self._run_lock:
+        try:
             recent_cutoff = datetime.now(timezone.utc) - timedelta(hours=2)
             active_run = (
                 db.query(AgentRun)
@@ -64,6 +64,8 @@ class AutonomousJobDiscoveryAgent:
                 trigger_type=trigger_type,
                 dry_run=dry_run,
             )
+        finally:
+            self._run_lock.release()
 
     async def _run_daily_job_hunt_locked(
         self, db: Session, trigger_type: str = "manual", dry_run: bool = False

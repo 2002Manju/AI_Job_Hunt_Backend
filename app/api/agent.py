@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.orm import Session
 from sqlalchemy import desc
 from typing import Dict, Any, List, Optional
@@ -8,6 +8,7 @@ from app.agents.job_hunt_agent import job_hunt_agent
 from app.models.agent_run import AgentRun
 from app.models.user import User
 from app.core.security import require_admin, require_scheduler_secret
+from app.services.scheduled_agent_runner import scheduled_agent_runner
 
 router = APIRouter(prefix="/agent", tags=["Autonomous Agent"])
 
@@ -23,17 +24,24 @@ async def trigger_agent_run(
     return res
 
 
-@router.post("/scheduled-run", response_model=Dict[str, Any])
+@router.post(
+    "/scheduled-run",
+    response_model=Dict[str, Any],
+    status_code=status.HTTP_202_ACCEPTED,
+)
 async def trigger_scheduled_agent_run(
-    db: Session = Depends(get_db),
     _: None = Depends(require_scheduler_secret),
 ):
-    """Run the agent from an authenticated external scheduler."""
-    return await job_hunt_agent.run_daily_job_hunt(
-        db=db,
-        trigger_type="scheduler",
-        dry_run=False,
-    )
+    """Queue an authenticated scheduler run without blocking web health checks."""
+    if not scheduled_agent_runner.try_start():
+        return {
+            "status": "skipped",
+            "reason": "agent_run_already_in_progress",
+        }
+    return {
+        "status": "accepted",
+        "message": "Scheduled agent run started in the background.",
+    }
 
 @router.get("/history", response_model=Dict[str, Any])
 def get_agent_history(
