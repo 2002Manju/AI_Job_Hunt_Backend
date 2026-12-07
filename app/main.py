@@ -15,6 +15,8 @@ from app.api.agent import router as agent_router
 from app.api.saved_jobs import router as saved_jobs_router
 from app.api.auth import router as auth_router
 from app.api.admin import router as admin_router
+from app.api.companies import router as companies_router
+from app.api.applications import router as applications_router
 from app.core.database import init_db
 import logging
 
@@ -59,6 +61,8 @@ app.include_router(agent_router, prefix=settings.API_V1_STR)
 app.include_router(saved_jobs_router, prefix=settings.API_V1_STR)
 app.include_router(auth_router, prefix=settings.API_V1_STR)
 app.include_router(admin_router, prefix=settings.API_V1_STR)
+app.include_router(companies_router, prefix=settings.API_V1_STR)
+app.include_router(applications_router, prefix=settings.API_V1_STR)
 
 @app.get("/")
 def root():

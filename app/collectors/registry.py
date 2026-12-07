@@ -11,6 +11,7 @@ from app.collectors.remotive_collector import remotive_job_source
 from app.collectors.jobicy_collector import jobicy_job_source
 from app.collectors.greenhouse_india_collector import greenhouse_india_job_source
 from app.collectors.lever_india_collector import lever_india_job_source
+from app.collectors.ashby_collector import ashby_job_source
 
 logger = logging.getLogger("ai_job_hunt_backend.collectors.registry")
 
@@ -27,7 +28,8 @@ class JobSourceRegistry:
         self.register(foundit_job_collector)         # 4. Foundit Live (Monster India)
         self.register(greenhouse_india_job_source)   # 5. Greenhouse Live Official Company Boards (FREE & UNLIMITED)
         self.register(lever_india_job_source)        # 6. Lever Live Official Company Boards (FREE & UNLIMITED)
-        self.register(remotive_job_source)           # 7. Remotive Live Remote Tech Feed (FREE & UNLIMITED)
+        self.register(ashby_job_source)              # 7. Ashby Live Official Company Boards (FREE & UNLIMITED)
+        self.register(remotive_job_source)           # 8. Remotive Live Remote Tech Feed (FREE & UNLIMITED)
         self.register(jobicy_job_source)             # 8. Jobicy Live Global Tech Feed (FREE & UNLIMITED)
         self.register(india_jobs_collector)          # 9. Test/Mock Collector
 

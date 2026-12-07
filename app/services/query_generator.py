@@ -23,6 +23,7 @@ class CandidateSearchProfile:
         current_location: str,
         preferred_locations: List[str],
         remote_preference: Optional[bool] = None,
+        remote_type: str = "ANY",
         search_keywords: List[str] = None
     ):
         self.primary_roles = primary_roles
@@ -37,6 +38,7 @@ class CandidateSearchProfile:
         self.current_location = current_location
         self.preferred_locations = preferred_locations
         self.remote_preference = remote_preference
+        self.remote_type = remote_type
         self.search_keywords = search_keywords or []
 
     def to_dict(self) -> Dict[str, Any]:
@@ -53,6 +55,7 @@ class CandidateSearchProfile:
             "current_location": self.current_location,
             "preferred_locations": self.preferred_locations,
             "remote_preference": self.remote_preference,
+            "remote_type": self.remote_type,
             "search_keywords": self.search_keywords
         }
 
@@ -95,9 +98,10 @@ class QueryGenerator:
             seniority = "Junior"
 
         cur_loc = (preference.preferred_locations[0] if preference and preference.preferred_locations else profile.location) or "Bengaluru, India"
-        pref_locs = (preference.preferred_locations if preference and preference.preferred_locations else [cur_loc, "Bengaluru, India", "India Remote"])
+        pref_locs = (preference.preferred_locations if preference and preference.preferred_locations else [cur_loc, "Karnataka", "India Remote"])
 
-        remote_pref = preference.remote_only if preference else True
+        remote_type = (getattr(preference, "remote_type", None) or "ANY").upper() if preference else "ANY"
+        remote_pref = remote_type in {"ANY", "REMOTE_ONLY", "HYBRID"}
 
         keywords = list(dict.fromkeys(primary_roles + all_skills + pref_locs))
 
@@ -110,10 +114,11 @@ class QueryGenerator:
             primary_skills=primary_skills,
             secondary_skills=secondary_skills,
             technologies=all_skills,
-            domains=["Technology", "Software", "Full Stack Development"],
+            domains=primary_roles[:3],
             current_location=cur_loc,
             preferred_locations=pref_locs,
             remote_preference=remote_pref,
+            remote_type=remote_type,
             search_keywords=keywords
         )
 
@@ -122,117 +127,78 @@ class QueryGenerator:
     ) -> List[Dict[str, Any]]:
         queries: List[Dict[str, Any]] = []
 
-        primary_role = search_profile.primary_roles[0] if search_profile.primary_roles else "Full Stack Developer"
+        primary_roles = search_profile.primary_roles or ["Software Engineer"]
+        primary_role = primary_roles[0]
+        candidate_roles = list(dict.fromkeys(
+            primary_roles + (search_profile.related_roles or []) + (search_profile.alternative_roles or [])
+        ))
         location = search_profile.preferred_locations[0] if search_profile.preferred_locations else "Bengaluru"
         all_skills = search_profile.technologies or search_profile.primary_skills or []
 
-        # Helper to safely extract skills if available
-        def skill_at(idx: int, default: str = "") -> str:
-            return all_skills[idx] if idx < len(all_skills) else default
-
-        # 1. Full Stack Core Skill Strategy (e.g. React + Node.js / Python + FastAPI)
-        s_react = next((s for s in all_skills if "react" in s.lower()), skill_at(0, "React"))
-        s_node = next((s for s in all_skills if "node" in s.lower()), skill_at(1, "Node.js"))
-        s_python = next((s for s in all_skills if "python" in s.lower()), skill_at(2, "Python"))
-        s_fastapi = next((s for s in all_skills if "fastapi" in s.lower()), skill_at(3, "FastAPI"))
-        s_ts = next((s for s in all_skills if "typescript" in s.lower() or "ts" in s.lower()), "TypeScript")
-        s_pg = next((s for s in all_skills if "postgres" in s.lower() or "sql" in s.lower()), "PostgreSQL")
-        s_docker = next((s for s in all_skills if "docker" in s.lower()), "Docker")
-        s_aws = next((s for s in all_skills if "aws" in s.lower()), "AWS")
-
-        # Strategy 1: Full Stack (React + Node.js)
-        if s_react and s_node:
+        # 1. Role + top skills cluster queries (driven strictly by candidate's resume)
+        skill_pairs = [all_skills[i : i + 2] for i in range(0, min(len(all_skills), 8), 2)]
+        for idx, pair in enumerate(skill_pairs):
+            role = candidate_roles[idx % len(candidate_roles)]
+            pair_str = " ".join(pair)
+            quoted_skills = " ".join(f'"{s}"' for s in pair)
             queries.append({
-                "strategy": "Strategy 1: Full Stack Core (React + Node.js)",
-                "query": f'"{primary_role}" "{s_react}" "{s_node}" "{location}"',
-                "clean_query": f"{primary_role} {s_react} {s_node} {location}",
-                "role": primary_role,
-                "skills": [s_react, s_node],
-                "location": location
+                "strategy": f"Strategy {idx + 1}: Role + Core Skills ({pair_str})",
+                "query": f'"{role}" {quoted_skills} "{location}"'.strip(),
+                "clean_query": f"{role} {pair_str} {location}".strip(),
+                "role": role,
+                "skills": pair,
+                "location": location,
             })
 
-        # Strategy 2: Python + FastAPI Backend/Full Stack
-        if s_python and s_fastapi:
-            queries.append({
-                "strategy": "Strategy 2: Python + FastAPI Stack",
-                "query": f'"{primary_role}" "{s_python}" "{s_fastapi}" "{location}"',
-                "clean_query": f"{primary_role} {s_python} {s_fastapi} {location}",
-                "role": primary_role,
-                "skills": [s_python, s_fastapi],
-                "location": location
-            })
+        # 2. Direct role-title queries across preferred locations
+        for loc in (search_profile.preferred_locations or [location])[:3]:
+            for role in candidate_roles[:2]:
+                queries.append({
+                    "strategy": f"Role + Location ({role} in {loc})",
+                    "query": f'"{role}" "{loc}"',
+                    "clean_query": f"{role} {loc}",
+                    "role": role,
+                    "skills": all_skills[:3],
+                    "location": loc,
+                })
 
-        # Strategy 3: Frontend Specialization (React + TypeScript / Tailwind)
-        s_tailwind = next((s for s in all_skills if "tailwind" in s.lower()), "Tailwind CSS")
-        queries.append({
-            "strategy": "Strategy 3: Frontend Stack (React + TypeScript)",
-            "query": f'"Frontend Developer" "{s_react}" "{s_ts}" "{location}"',
-            "clean_query": f"Frontend Developer {s_react} {s_ts} {location}",
-            "role": "Frontend Developer",
-            "skills": [s_react, s_ts, s_tailwind],
-            "location": location
-        })
-
-        # Strategy 4: Backend + Database Stack (Node.js/Python + PostgreSQL/SQL)
-        queries.append({
-            "strategy": "Strategy 4: Backend & Database (Node.js + PostgreSQL)",
-            "query": f'"Backend Developer" "{s_node}" "{s_pg}" "{location}"',
-            "clean_query": f"Backend Developer {s_node} {s_pg} {location}",
-            "role": "Backend Developer",
-            "skills": [s_node, s_pg],
-            "location": location
-        })
-
-        # Strategy 5: Cloud & DevOps Stack (Docker + AWS + CI/CD)
-        s_cicd = next((s for s in all_skills if "ci/cd" in s.lower() or "cicd" in s.lower()), "CI/CD")
-        queries.append({
-            "strategy": "Strategy 5: Cloud & DevOps (Docker + AWS)",
-            "query": f'"{primary_role}" "{s_docker}" "{s_aws}" "{location}"',
-            "clean_query": f"{primary_role} {s_docker} {s_aws} {location}",
-            "role": primary_role,
-            "skills": [s_docker, s_aws, s_cicd],
-            "location": location
-        })
-
-        # Strategy 6: Experience-Calibrated Entry/Junior/Fresher (for < 2 years exp)
+        # 3. Experience-calibrated entry/junior queries when experience < 2 years
         if search_profile.experience_years < 2.0:
+            top_pair = all_skills[:2]
+            top_pair_str = " ".join(top_pair)
             queries.append({
-                "strategy": "Strategy 6: Junior / Entry Level All-Skills",
-                "query": f'"Junior" "{s_react}" "{s_node}" "{location}"',
-                "clean_query": f"Junior Full Stack Developer {s_react} {s_node} {location}",
-                "role": "Junior Developer",
-                "skills": [s_react, s_node],
-                "location": location
-            })
-            queries.append({
-                "strategy": "Strategy 7: Software Engineer 0-1 Years",
-                "query": f'"Software Engineer" "0-1 years" "{s_react}" "{location}"',
-                "clean_query": f"Software Engineer Fresher {s_react} {s_python} {location}",
-                "role": "Software Engineer",
-                "skills": [s_react, s_python],
-                "location": location
+                "strategy": "Entry / Junior Level Role Search",
+                "query": f'"Junior" "{primary_role}" "{location}"',
+                "clean_query": f"Junior {primary_role} {top_pair_str} {location}".strip(),
+                "role": f"Junior {primary_role}",
+                "skills": top_pair,
+                "location": location,
             })
 
-        # Strategy 8: Multi-Skill Direct Combination (top 4 core skills)
-        top_skills_str = " ".join(all_skills[:4])
-        queries.append({
-            "strategy": "Strategy 8: Multi-Skill Stack Search",
-            "query": f'"{top_skills_str}" "{location}"',
-            "clean_query": f"{top_skills_str} Developer {location}",
-            "role": primary_role,
-            "skills": all_skills[:4],
-            "location": location
-        })
-
-        # Strategy 9: Remote India Strategy
-        if search_profile.remote_preference:
+        # 4. Multi-skill direct search (when candidate has 3+ extracted skills)
+        if len(all_skills) >= 3:
+            top_skills = all_skills[:4]
+            top_skills_str = " ".join(top_skills)
             queries.append({
-                "strategy": "Strategy 9: Remote India All-Skills",
-                "query": f'"{primary_role}" "{s_react}" "Remote India"',
-                "clean_query": f"{primary_role} {s_react} {s_node} Remote India",
+                "strategy": "Multi-Skill Stack Search",
+                "query": f'"{top_skills_str}" "{location}"',
+                "clean_query": f"{top_skills_str} {primary_role} {location}".strip(),
                 "role": primary_role,
-                "skills": [s_react, s_node],
-                "location": "Remote India"
+                "skills": top_skills,
+                "location": location,
+            })
+
+        # 5. India-wide remote strategy when remote_type permits remote
+        if search_profile.remote_type in {"ANY", "REMOTE_ONLY"}:
+            top_skills = all_skills[:2]
+            top_skills_str = " ".join(top_skills)
+            queries.append({
+                "strategy": "Remote India Role Search",
+                "query": f'"{primary_role}" {top_skills_str} "India Remote"'.strip(),
+                "clean_query": f"{primary_role} {top_skills_str} India Remote".strip(),
+                "role": primary_role,
+                "skills": top_skills,
+                "location": "India Remote",
             })
 
         return queries[:max_queries]

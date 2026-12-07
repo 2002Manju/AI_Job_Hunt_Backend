@@ -106,8 +106,6 @@ class LinkedInJobCollector(AbstractJobSource):
                         company = self._extract_company_from_url(apply_url)
 
                     loc_str = (item.get("location") or "").strip()
-                    if not loc_str:
-                        loc_str = search_loc
 
                     description = (item.get("description") or "").strip()
                     is_remote = "remote" in loc_str.lower() or "remote" in title.lower()

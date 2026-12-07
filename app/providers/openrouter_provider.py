@@ -53,25 +53,9 @@ class OpenRouterProvider(AbstractAIProvider):
     async def generate_structured(
         self, prompt: str, response_schema: Type[BaseModel], system_instruction: Optional[str] = None
     ) -> BaseModel:
-        schema_json = json.dumps(response_schema.model_json_schema(), indent=2)
-        format_instruction = (
-            f"You MUST respond ONLY with a valid JSON object strictly matching this JSON schema:\n{schema_json}\n"
-            "Do not include markdown formatting, backticks, or any explanation outside the JSON."
+        return await self.generate_structured_with_repair(
+            prompt, response_schema, system_instruction=system_instruction
         )
-
-        full_system = f"{system_instruction}\n\n{format_instruction}" if system_instruction else format_instruction
-        raw_output = await self.generate_text(prompt, system_instruction=full_system)
-
-        cleaned_output = raw_output.replace("```json", "").replace("```", "").strip()
-
-        try:
-            return response_schema.model_validate_json(cleaned_output)
-        except Exception as e:
-            logger.warning(f"JSON validation failed, retrying with repair prompt: {e}")
-            repair_prompt = f"The following JSON failed validation against the schema: {e}\n\nRaw text:\n{cleaned_output}\n\nPlease output ONLY the corrected JSON object:"
-            repaired_output = await self.generate_text(repair_prompt, system_instruction=full_system)
-            cleaned_repaired = repaired_output.replace("```json", "").replace("```", "").strip()
-            return response_schema.model_validate_json(cleaned_repaired)
 
     async def create_embedding(self, text: str) -> List[float]:
         # Return a normalized vector representation

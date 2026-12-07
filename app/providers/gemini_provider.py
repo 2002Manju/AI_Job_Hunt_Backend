@@ -43,23 +43,9 @@ class GeminiProvider(AbstractAIProvider):
     async def generate_structured(
         self, prompt: str, response_schema: Type[BaseModel], system_instruction: Optional[str] = None
     ) -> BaseModel:
-        schema_json = json.dumps(response_schema.model_json_schema(), indent=2)
-        format_instruction = (
-            f"You MUST respond ONLY with a valid JSON object strictly matching this JSON schema:\n{schema_json}\n"
-            "Do not include markdown formatting or extra text."
+        return await self.generate_structured_with_repair(
+            prompt, response_schema, system_instruction=system_instruction
         )
-
-        full_system = f"{system_instruction}\n\n{format_instruction}" if system_instruction else format_instruction
-        raw_output = await self.generate_text(prompt, system_instruction=full_system)
-        cleaned = raw_output.replace("```json", "").replace("```", "").strip()
-
-        try:
-            return response_schema.model_validate_json(cleaned)
-        except Exception as e:
-            logger.warning(f"Gemini JSON validation failed: {e}")
-            repair_prompt = f"Fix this JSON to strictly match schema:\n{cleaned}"
-            repaired = await self.generate_text(repair_prompt, system_instruction=full_system)
-            return response_schema.model_validate_json(repaired.replace("```json", "").replace("```", "").strip())
 
     async def create_embedding(self, text: str) -> List[float]:
         import hashlib

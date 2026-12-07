@@ -8,9 +8,10 @@ from typing import List, Optional
 from bs4 import BeautifulSoup
 import hashlib
 
-from app.collectors.base import AbstractJobSource
+from app.collectors.base import AbstractJobSource, probe_endpoint_health
 from app.schemas.job import NormalizedJob
 from app.collectors.date_utils import parse_posted_at
+from app.services.location_engine import location_engine
 
 logger = logging.getLogger("ai_job_hunt_backend.collectors.wellfound")
 
@@ -34,13 +35,14 @@ class WellfoundCollector(AbstractJobSource):
         return None
 
     async def health_check(self) -> bool:
-        return True
+        return await probe_endpoint_health(self.BASE_URL)
 
     async def search_jobs(
         self,
         query: Optional[str] = None,
         location: Optional[str] = None,
-        limit: int = 25
+        limit: int = 25,
+        api_key: Optional[str] = None,
     ) -> List[NormalizedJob]:
         jobs = []
         search_query = query or "Software Engineer"
@@ -84,34 +86,42 @@ class WellfoundCollector(AbstractJobSource):
                             link_el = card.select_one('a[href*="/jobs/"], a[href*="/role/"]')
                             date_el = card.select_one("time[datetime], time, [class*='posted']")
 
-                            title = title_el.get_text(strip=True) if title_el else search_query
-                            company = company_el.get_text(strip=True) if company_el else "Wellfound Startup"
-                            loc_str = location_el.get_text(strip=True) if location_el else search_location
+                            title = title_el.get_text(strip=True) if title_el else ""
+                            company = company_el.get_text(strip=True) if company_el else ""
+                            loc_str = location_el.get_text(strip=True) if location_el else ""
                             href = link_el.get("href", "") if link_el else ""
                             apply_url = f"https://wellfound.com{href}" if href.startswith("/") else href
-                            if not apply_url:
-                                apply_url = f"https://wellfound.com/role/r/{role_slug}"
+                            if not title or not company or not apply_url:
+                                continue
+
+                            loc_eval = location_engine.evaluate(location=loc_str, title=title)
+                            if loc_eval.location_eligibility == "EXCLUDED":
+                                continue
 
                             content_hash = hashlib.md5(f"{company}:{title}:{loc_str}".encode()).hexdigest()[:12]
-
-                            is_india = any(kw in loc_str.lower() for kw in ["bengaluru", "india", "bangalore", "remote", "hybrid"])
-                            if not is_india:
-                                loc_str = f"{loc_str} / India Remote"
 
                             jobs.append(NormalizedJob(
                                 source_id=self.source_id,
                                 source_job_id=content_hash,
                                 title=title,
                                 company=company,
-                                company_url=f"https://wellfound.com",
-                                location=loc_str if loc_str else search_location,
-                                is_remote=("remote" in loc_str.lower()),
+                                company_url="https://wellfound.com",
+                                location=loc_str,
+                                is_remote=(loc_eval.work_mode == "REMOTE"),
+                                work_mode=loc_eval.work_mode,
+                                city=loc_eval.city,
+                                state=loc_eval.state,
+                                country=loc_eval.country,
+                                remote_scope=loc_eval.remote_scope,
+                                location_eligibility=loc_eval.location_eligibility,
+                                location_priority=loc_eval.location_priority,
+                                location_reason=loc_eval.location_reason,
                                 job_type="FULL_TIME",
-                                experience_level="ENTRY",
+                                experience_level=None,
                                 salary_min=None,
                                 salary_max=None,
-                                currency="INR",
-                                description=f"[Source: Wellfound (AngelList Talent)]\n\nStartup job: {title} at {company}. Apply directly on Wellfound for equity + salary opportunities.",
+                                currency=None,
+                                description=f"[Source: Wellfound (AngelList Talent)]\n\n{title} at {company}.",
                                 skills_required=[],
                                 posted_at=parse_posted_at(
                                     date_el.get("datetime") if date_el and date_el.has_attr("datetime")

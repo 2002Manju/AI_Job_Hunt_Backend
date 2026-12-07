@@ -1,4 +1,4 @@
-﻿import httpx
+import httpx
 import hashlib
 import logging
 from typing import List, Optional
@@ -115,7 +115,7 @@ class FounditJobCollector(AbstractJobSource):
 
                         title = self._safe_str(item.get("title") or item.get("job_title"), search_title)
                         company = self._safe_str(item.get("company_name") or item.get("company"), "Foundit Verified Employer")
-                        loc_str = self._safe_str(item.get("location") or item.get("locations"), search_location)
+                        loc_str = self._safe_str(item.get("location") or item.get("locations"), "")
 
                         apply_url = item.get("job_url") or item.get("url") or f"https://www.foundit.in/job-search?q={search_title}"
                         description = self._safe_str(item.get("description") or item.get("snippet"), title)

@@ -113,12 +113,12 @@ class NaukriJobCollector(AbstractJobSource):
                         else:
                             company = "Naukri Verified Employer"
 
-                    # Extract location
+                    # Extract location (preserve empty string when missing; do not substitute search_location)
                     loc_obj = item.get("location") or {}
                     if isinstance(loc_obj, dict):
-                        loc_str = loc_obj.get("label") or loc_obj.get("text") or search_location
+                        loc_str = (loc_obj.get("label") or loc_obj.get("text") or "").strip()
                     else:
-                        loc_str = str(loc_obj) if loc_obj else search_location
+                        loc_str = str(loc_obj).strip() if loc_obj else ""
 
                     # Description & Experience extraction
                     desc_obj = item.get("description") or {}

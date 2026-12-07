@@ -15,6 +15,13 @@ from app.schemas.job import (
     NormalizedJob,
     JobListResponse
 )
+from app.schemas.company import (
+    CompanyCreate,
+    CompanyDiscoverRequest,
+    CompanyResponse,
+    CompanyListResponse,
+    CompanySeedResponse,
+)
 
 __all__ = [
     "ResumeResponse",
@@ -28,5 +35,10 @@ __all__ = [
     "JobPreferenceUpdate",
     "JobPreferenceResponse",
     "NormalizedJob",
-    "JobListResponse"
+    "JobListResponse",
+    "CompanyCreate",
+    "CompanyDiscoverRequest",
+    "CompanyResponse",
+    "CompanyListResponse",
+    "CompanySeedResponse",
 ]

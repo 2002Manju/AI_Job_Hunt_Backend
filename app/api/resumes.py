@@ -1,5 +1,6 @@
 import os
 import hashlib
+from pathlib import Path
 from typing import List
 from fastapi import APIRouter, Depends, UploadFile, File, HTTPException, status, Query
 from fastapi.responses import FileResponse, Response
@@ -30,7 +31,11 @@ async def upload_resume(
     if not file.filename:
         raise HTTPException(status_code=400, detail="Filename missing.")
 
-    filename_lower = file.filename.lower()
+    safe_original_filename = Path(file.filename).name
+    if not safe_original_filename or safe_original_filename in {".", ".."}:
+        raise HTTPException(status_code=400, detail="Invalid filename.")
+
+    filename_lower = safe_original_filename.lower()
     if not (filename_lower.endswith(".pdf") or filename_lower.endswith(".docx")):
         raise HTTPException(
             status_code=400,
@@ -67,7 +72,7 @@ async def upload_resume(
     # Save to database
     resume = Resume(
         user_id=current_user.id,
-        filename=file.filename,
+        filename=safe_original_filename,
         file_type=file_type,
         raw_text=raw_text,
         file_hash=file_hash
@@ -80,10 +85,13 @@ async def upload_resume(
     try:
         upload_dir = os.path.join(os.getcwd(), "uploads", "resumes")
         os.makedirs(upload_dir, exist_ok=True)
-        file_path = os.path.join(upload_dir, f"{resume.id}_{file.filename}")
-        with open(file_path, "wb") as f:
+        upload_root = Path(upload_dir).resolve()
+        file_path_obj = (upload_root / f"{resume.id}_{safe_original_filename}").resolve()
+        if not file_path_obj.is_relative_to(upload_root):
+            raise ValueError("Invalid upload path.")
+        with file_path_obj.open("wb") as f:
             f.write(file_bytes)
-        resume.file_path = file_path
+        resume.file_path = str(file_path_obj)
         db.commit()
     except Exception as e:
         pass

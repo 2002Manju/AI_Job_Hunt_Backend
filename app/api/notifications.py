@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
+from sqlalchemy import inspect as sa_inspect
 from typing import Dict, Any, List, Optional
 from pydantic import BaseModel
 
@@ -9,12 +10,83 @@ from app.models.user import User
 from app.models.job import Job
 from app.core.config import settings
 from app.core.security import get_current_user
+from app.models.job_preference import JobPreference
+from app.schemas.job_preference import JobPreferenceResponse, JobPreferenceUpdate
 
 router = APIRouter(prefix="/notifications", tags=["Notifications"])
 
 
 class LinkTelegramRequest(BaseModel):
     chat_id: str
+
+
+NOTIFICATION_PREFERENCE_COLUMNS = {
+    "notify_jobs", "notify_high_matches", "notify_applications",
+    "notify_browser_assistance", "notify_approvals", "notify_submissions",
+    "notify_daily_summary", "notify_scheduler_failures", "quiet_hours_start",
+    "quiet_hours_end", "notification_timezone", "max_notifications_per_day", "high_match_threshold",
+}
+NOTIFICATION_EVENT_COLUMNS = {
+    "event_type", "event_key", "payload", "attempts", "next_attempt_at", "last_error",
+}
+
+
+def _require_phase8_schema(db: Session) -> None:
+    if not NOTIFICATION_PREFERENCE_COLUMNS.issubset(
+        {column["name"] for column in sa_inspect(db.get_bind()).get_columns("job_preferences")}
+    ):
+        raise HTTPException(status_code=409, detail="Phase 8 notification schema migration is required.")
+
+
+def _require_notification_event_schema(db: Session) -> None:
+    if not NOTIFICATION_EVENT_COLUMNS.issubset(
+        {column["name"] for column in sa_inspect(db.get_bind()).get_columns("notifications")}
+    ):
+        raise HTTPException(status_code=409, detail="Phase 8 notification schema migration is required.")
+
+
+def _default_notification_preferences(db: Session, user_id: str) -> JobPreference:
+    pref = db.query(JobPreference).filter(
+        JobPreference.user_id == user_id,
+        JobPreference.resume_id.is_(None),
+        JobPreference.preset_name == "Default Strategy",
+    ).first()
+    if pref:
+        return pref
+    pref = JobPreference(user_id=user_id, preset_name="Default Strategy", min_match_score=80)
+    db.add(pref)
+    db.commit()
+    db.refresh(pref)
+    return pref
+
+
+@router.get("/preferences", response_model=JobPreferenceResponse)
+def get_notification_preferences(
+    db: Session = Depends(get_db), current_user: User = Depends(get_current_user),
+):
+    _require_phase8_schema(db)
+    return _default_notification_preferences(db, current_user.id)
+
+
+@router.put("/preferences", response_model=JobPreferenceResponse)
+def update_notification_preferences(
+    body: JobPreferenceUpdate,
+    db: Session = Depends(get_db), current_user: User = Depends(get_current_user),
+):
+    _require_phase8_schema(db)
+    pref = _default_notification_preferences(db, current_user.id)
+    for field in (
+        "notify_jobs", "notify_high_matches", "notify_applications",
+        "notify_browser_assistance", "notify_approvals", "notify_submissions",
+        "notify_daily_summary", "notify_scheduler_failures", "quiet_hours_start",
+        "quiet_hours_end", "notification_timezone", "max_notifications_per_day",
+        "min_match_score",
+        "high_match_threshold",
+    ):
+        setattr(pref, field, getattr(body, field))
+    db.commit()
+    db.refresh(pref)
+    return pref
 
 
 @router.get("/telegram/status")
@@ -132,6 +204,7 @@ def get_notifications(
     current_user: User = Depends(get_current_user),
 ):
     """Retrieves recent notification delivery audit logs."""
+    _require_notification_event_schema(db)
     logs = (
         db.query(Notification)
         .filter(Notification.user_id == current_user.id)
@@ -142,7 +215,7 @@ def get_notifications(
 
     items = []
     for log in logs:
-        job = db.query(Job).filter(Job.id == log.job_id).first()
+        job = db.query(Job).filter(Job.id == log.job_id).first() if log.job_id else None
         items.append({
             "id": log.id,
             "user_id": log.user_id,
@@ -151,7 +224,10 @@ def get_notifications(
             "company": job.company if job else "Tech Employer",
             "channel": log.channel,
             "status": log.status,
-            "sent_at": log.sent_at.isoformat() if log.sent_at else None
+            "sent_at": log.sent_at.isoformat() if log.sent_at else None,
+            "event_type": log.event_type,
+            "attempts": log.attempts or 0,
+            "last_error": log.last_error,
         })
 
     return {

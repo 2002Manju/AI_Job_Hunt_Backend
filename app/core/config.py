@@ -68,6 +68,11 @@ class Settings(BaseSettings):
     AUTH_ALLOW_DEFAULT_USER: bool = True
     ENABLE_BACKGROUND_SCHEDULER: bool = False
 
+    # Browser Automation Settings (Phase 6)
+    ENABLE_BROWSER_AUTOMATION: bool = True
+    PLAYWRIGHT_HEADLESS: bool = True
+    SCREENSHOT_DIR: str = "screenshots"
+
     class Config:
         env_file = ".env"
         case_sensitive = True

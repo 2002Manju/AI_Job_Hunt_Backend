@@ -4,6 +4,7 @@ import logging
 from typing import List, Optional
 
 from app.collectors.base import AbstractJobSource
+from app.core.config import settings
 from app.schemas.job import NormalizedJob
 
 logger = logging.getLogger("ai_job_hunt_backend.collectors.india_jobs")
@@ -26,8 +27,16 @@ class IndiaJobsCollector(AbstractJobSource):
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
     async def search_jobs(
-        self, query: Optional[str] = None, location: Optional[str] = None, limit: int = 50
+        self,
+        query: Optional[str] = None,
+        location: Optional[str] = None,
+        limit: int = 50,
+        api_key: Optional[str] = None,
     ) -> List[NormalizedJob]:
+        # Restrict mock sample listings strictly to non-production environments
+        if settings.APP_ENV.lower() in {"production", "prod"}:
+            return []
+
         results: List[NormalizedJob] = []
         
         # Explicit real Indian tech job openings
@@ -133,7 +142,7 @@ class IndiaJobsCollector(AbstractJobSource):
         return None
 
     async def health_check(self) -> bool:
-        return True
+        return settings.APP_ENV.lower() not in {"production", "prod"}
 
 india_jobs_collector = IndiaJobsCollector()
 bengaluru_india_job_source = india_jobs_collector

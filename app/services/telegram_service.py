@@ -178,31 +178,23 @@ class TelegramService:
                 {"text": f"Apply on {portal_name}", "url": application_url}
             ]]
         }
-        sent = await self.send_message(
-            card_html,
-            chat_id=target_chat_id,
+        from html import escape
+        from app.services.notification_events import emit_notification
+
+        safe_message = (
+            f"<b>New high match job alert</b>\n"
+            f"Title: {escape(job.title or '')}\n"
+            f"Company: {escape(job.company or '')}\n"
+            f"Location: {escape(job.location or '')}\n"
+            f"Score: {int(match.overall_score)}%\n"
+            f"Source: {escape(portal_name)}\n"
+            f"<a href=\"{escape(application_url, quote=True)}\">View application</a>"
+        )
+        return await emit_notification(
+            db, user_id, "high_match_job", f"high_match:{user_id}:{job.id}", safe_message,
+            job_id=job.id, match_id=match.id, category="high_matches",
             reply_markup=apply_button,
         )
-        if not sent and target_chat_id != self.chat_id:
-            logger.info("User-specific Telegram chat_id failed. Retrying with default TELEGRAM_CHAT_ID fallback...")
-            sent = await self.send_message(
-                card_html,
-                chat_id=self.chat_id,
-                reply_markup=apply_button,
-            )
-
-        if sent:
-            notif = Notification(
-                user_id=user_id,
-                job_id=job.id,
-                match_id=match.id,
-                channel="telegram",
-                status="sent"
-            )
-            db.add(notif)
-            db.commit()
-
-        return sent
 
     async def send_daily_digest_old(self, total_evaluated: int, top_matches: List[Dict[str, Any]]) -> bool:
         """Formats and dispatches a daily job hunt summary digest card."""

@@ -23,6 +23,8 @@ class JobMatchResponse(BaseModel):
     fit_reason: str = Field(description="Short AI explanation of job fit")
     matched_skills: List[str] = Field(default_factory=list, description="Skills candidate has that job requires")
     missing_skills: List[str] = Field(default_factory=list, description="Skills job requires that candidate lacks")
+    location_priority: Optional[str] = Field(default=None, description="P1, P2, P3, P4, or None")
+    location_eligibility: Optional[str] = Field(default=None, description="ELIGIBLE, LOCATION_VERIFICATION_REQUIRED, or EXCLUDED")
     score_breakdown: ScoreBreakdown
     job: NormalizedJob
     created_at: Optional[datetime] = None

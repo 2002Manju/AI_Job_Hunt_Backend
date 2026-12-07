@@ -1,17 +1,60 @@
 import hashlib
 import re
 import logging
-from typing import Dict, List, Any, Optional
-from sqlalchemy import func, tuple_
+from typing import Dict, List, Any, Optional, Tuple
+from sqlalchemy import func, inspect, tuple_
 from sqlalchemy.orm import Session
 
+from app.collectors.base import VerifiedCompanyTarget
 from app.collectors.registry import job_source_registry
+from app.models.company import Company
 from app.models.job import Job
 from app.models.candidate_profile import CandidateProfile
 from app.models.job_preference import JobPreference
 from app.schemas.job import NormalizedJob
 from app.collectors.date_utils import is_fresh_posting
 from app.core.config import settings
+from app.services.company_discovery import _registrable_domain, detect_ats_from_url
+from app.services.company_portal_registry import normalize_company_name
+from app.services.location_engine import location_engine
+
+_SHARED_BOARD_DOMAINS = {
+    "greenhouse.io",
+    "boards.greenhouse.io",
+    "job-boards.greenhouse.io",
+    "lever.co",
+    "jobs.lever.co",
+    "ashbyhq.com",
+    "jobs.ashbyhq.com",
+    "myworkdayjobs.com",
+    "smartrecruiters.com",
+    "linkedin.com",
+    "indeed.com",
+    "in.indeed.com",
+    "naukri.com",
+    "foundit.in",
+    "remotive.com",
+    "jobicy.com",
+    "wellfound.com",
+    "google.com",
+}
+
+_SOURCE_TO_ATS_PROVIDER = {
+    "greenhouse_india": "greenhouse",
+    "lever_india": "lever",
+    "ashby": "ashby",
+}
+
+_REQUIRED_COMPANY_COLUMNS = {
+    "id",
+    "name",
+    "normalized_name",
+    "ats_provider",
+    "ats_slug",
+    "verification_status",
+    "website_url",
+    "careers_url",
+}
 
 logger = logging.getLogger("ai_job_hunt_backend.ingestion")
 
@@ -77,6 +120,90 @@ class JobIngestionService:
     def __init__(self):
         self.registry = job_source_registry
 
+    def _inspect_schema_capabilities(self, db: Session) -> Tuple[bool, bool]:
+        """Inspect database metadata safely before touching new tables or columns."""
+        bind = db.get_bind()
+        if bind is None:
+            return False, False
+        inspector = inspect(bind)
+        has_companies = False
+        if inspector.has_table("companies"):
+            company_cols = {col["name"] for col in inspector.get_columns("companies")}
+            has_companies = _REQUIRED_COMPANY_COLUMNS.issubset(company_cols)
+
+        has_job_company_id = False
+        if inspector.has_table("jobs"):
+            job_cols = {col["name"] for col in inspector.get_columns("jobs")}
+            has_job_company_id = "company_id" in job_cols
+
+        return has_companies, has_job_company_id
+
+    def _load_verified_companies(self, db: Session, has_companies: bool) -> List[Company]:
+        if not has_companies:
+            return []
+        return (
+            db.query(Company)
+            .filter(Company.verification_status == "VERIFIED")
+            .all()
+        )
+
+    def _resolve_verified_company_id(
+        self,
+        raw_job: NormalizedJob,
+        verified_companies: List[Company],
+    ) -> Optional[str]:
+        """Confidently link a job to a VERIFIED company or return None when uncertain."""
+        if not verified_companies:
+            return None
+
+        raw_norm_name = normalize_company_name(raw_job.company or "")
+        raw_tokens = {t for t in raw_norm_name.split() if len(t) >= 2}
+
+        def _names_compatible(company: Company) -> bool:
+            if not raw_norm_name:
+                return True
+            if raw_norm_name == company.normalized_name:
+                return True
+            comp_tokens = {t for t in (company.normalized_name or "").split() if len(t) >= 2}
+            return bool(raw_tokens & comp_tokens)
+
+        # 1. Verified ATS slug + provider match
+        url_provider, url_slug = detect_ats_from_url(raw_job.application_url)
+        ats_provider = url_provider if url_provider != "unknown" else _SOURCE_TO_ATS_PROVIDER.get(raw_job.source_id, "unknown")
+        ats_slug = url_slug or getattr(raw_job, "ats_slug", None)
+        if ats_provider != "unknown" and ats_slug:
+            slug_matches = [
+                c
+                for c in verified_companies
+                if c.ats_provider == ats_provider and (c.ats_slug or "").lower() == ats_slug.lower()
+            ]
+            if len(slug_matches) == 1 and _names_compatible(slug_matches[0]):
+                return slug_matches[0].id
+
+        # 2. Official non-shared domain match
+        for candidate_url in (raw_job.company_url, raw_job.application_url):
+            dom = _registrable_domain(candidate_url)
+            if not dom or any(shared in dom for shared in _SHARED_BOARD_DOMAINS):
+                continue
+            dom_matches = [
+                c
+                for c in verified_companies
+                if dom in {
+                    _registrable_domain(c.website_url),
+                    _registrable_domain(c.careers_url),
+                }
+            ]
+            if len(dom_matches) == 1 and _names_compatible(dom_matches[0]):
+                return dom_matches[0].id
+
+        # 3. Controlled exact normalized name fallback (only when strictly unique)
+        if raw_norm_name:
+            name_matches = [c for c in verified_companies if c.normalized_name == raw_norm_name]
+            if len(name_matches) == 1:
+                return name_matches[0].id
+
+        return None
+
     async def ingest_from_source(
         self,
         source_id: str,
@@ -140,27 +267,53 @@ class JobIngestionService:
             else:
                 search_location = "Bengaluru"
 
+        has_companies_schema, has_job_company_id = self._inspect_schema_capabilities(db)
+        verified_companies = self._load_verified_companies(db, has_companies_schema)
+
         key_label = f" (using candidate personal RapidAPI key)" if effective_api_key else ""
         logger.info(f"Ingesting from '{source_id}' with strict Title/Skills='{search_query}', Location='{search_location}'{key_label}...")
 
-        try:
-            raw_jobs: List[NormalizedJob] = await source.search_jobs(
+        ats_provider = _SOURCE_TO_ATS_PROVIDER.get(source_id)
+        if ats_provider and hasattr(source, "search_jobs_for_companies"):
+            targets = [
+                VerifiedCompanyTarget(
+                    id=c.id,
+                    name=c.name,
+                    normalized_name=c.normalized_name,
+                    ats_provider=c.ats_provider,
+                    ats_slug=c.ats_slug,
+                    website_url=c.website_url,
+                    careers_url=c.careers_url,
+                )
+                for c in verified_companies
+                if c.ats_provider == ats_provider and c.ats_slug
+            ]
+            raw_jobs = await source.search_jobs_for_companies(
+                company_targets=targets,
                 query=search_query,
                 location=search_location,
                 limit=50,
-                api_key=effective_api_key
             )
-        except TypeError:
-            raw_jobs = await source.search_jobs(
-                query=search_query,
-                location=search_location,
-                limit=50
-            )
+        else:
+            try:
+                raw_jobs: List[NormalizedJob] = await source.search_jobs(
+                    query=search_query,
+                    location=search_location,
+                    limit=50,
+                    api_key=effective_api_key
+                )
+            except TypeError:
+                raw_jobs = await source.search_jobs(
+                    query=search_query,
+                    location=search_location,
+                    limit=50
+                )
         
         fetched_count = len(raw_jobs)
         inserted_count = 0
         skipped_count = 0
         skipped_stale_count = 0
+        skipped_excluded_location = 0
 
         # Query only rows that can duplicate this batch instead of loading the
         # entire jobs table into Python on every ingestion run.
@@ -221,38 +374,74 @@ class JobIngestionService:
             cleaned_desc = clean_text_or_html(raw_job.description)
 
             salary_str = None
-            if raw_job.salary_min or raw_job.salary_max:
-                salary_str = f"{raw_job.currency} {raw_job.salary_min or 0} - {raw_job.salary_max or 0}"
+            if raw_job.salary_min is not None or raw_job.salary_max is not None:
+                curr_prefix = f"{raw_job.currency} " if raw_job.currency else ""
+                salary_str = f"{curr_prefix}{raw_job.salary_min or 0} - {raw_job.salary_max or 0}".strip()
 
             app_url = (raw_job.application_url or "").strip()
             if not app_url or "example.com" in app_url or "mock" in app_url:
                 import re, urllib.parse
                 clean_t = re.sub(r'[\(\)\[\]/@#\$%]', ' ', raw_job.title or "Software Engineer").strip()
                 clean_c = re.sub(r'[\(\)\[\]/@#\$%]', ' ', raw_job.company or "Employer").strip()
-                clean_l = re.sub(r'[\(\)\[\]/@#\$%]', ' ', raw_job.location or "Bengaluru").strip()
+                clean_l = re.sub(r'[\(\)\[\]/@#\$%]', ' ', raw_job.location or "").strip()
                 
                 # Use exact quotes around company and title so Google Jobs never suggests unrelated senior roles
-                encoded_q = urllib.parse.quote(f'"{clean_c}" "{clean_t}" jobs {clean_l}')
+                query_parts = f'"{clean_c}" "{clean_t}" jobs {clean_l}'.strip()
+                encoded_q = urllib.parse.quote(query_parts)
                 app_url = f"https://www.google.com/search?q={encoded_q}&ibp=htl;jobs"
 
             extracted = _extract_skills_from_description(raw_job.description or "", raw_job.title or "")
             requirements = extracted if extracted else (raw_job.skills_required or [])
 
-            job_model = Job(
-                source_id=raw_job.source_id,
-                external_id=raw_job.source_job_id,
-                title=raw_job.title,
-                company=raw_job.company,
+            loc_eval = location_engine.evaluate(
                 location=raw_job.location,
-                is_remote=raw_job.is_remote,
-                job_type=raw_job.job_type or "FULL_TIME",
-                salary_range=salary_str,
+                title=raw_job.title,
                 description=cleaned_desc,
-                requirements=requirements,
-                url=app_url,
-                content_hash=content_hash,
-                posted_at=raw_job.posted_at
+                is_remote=raw_job.is_remote,
             )
+            if loc_eval.location_eligibility == "EXCLUDED":
+                skipped_count += 1
+                skipped_excluded_location += 1
+                continue
+
+            effective_is_remote = (
+                True if loc_eval.work_mode == "REMOTE"
+                else (False if loc_eval.work_mode in ("HYBRID", "ONSITE") else bool(raw_job.is_remote))
+            )
+
+            resolved_company_id = (
+                self._resolve_verified_company_id(raw_job, verified_companies)
+                if has_job_company_id
+                else None
+            )
+
+            job_kwargs: Dict[str, Any] = {
+                "source_id": raw_job.source_id,
+                "external_id": raw_job.source_job_id,
+                "title": raw_job.title,
+                "company": raw_job.company,
+                "location": loc_eval.original_location,
+                "is_remote": effective_is_remote,
+                "work_mode": loc_eval.work_mode,
+                "city": loc_eval.city,
+                "state": loc_eval.state,
+                "country": loc_eval.country,
+                "remote_scope": loc_eval.remote_scope,
+                "location_eligibility": loc_eval.location_eligibility,
+                "location_priority": loc_eval.location_priority,
+                "location_reason": loc_eval.location_reason,
+                "job_type": raw_job.job_type or "FULL_TIME",
+                "salary_range": salary_str,
+                "description": cleaned_desc,
+                "requirements": requirements,
+                "url": app_url,
+                "content_hash": content_hash,
+                "posted_at": raw_job.posted_at,
+            }
+            if has_job_company_id:
+                job_kwargs["company_id"] = resolved_company_id
+
+            job_model = Job(**job_kwargs)
             new_job_models.append(job_model)
             existing_hashes.add(content_hash)
             if raw_job.source_job_id:
@@ -269,8 +458,9 @@ class JobIngestionService:
             "source_name": source.source_name,
             "fetched": fetched_count,
             "inserted": inserted_count,
-            "skipped_duplicates": skipped_count - skipped_stale_count,
+            "skipped_duplicates": skipped_count - skipped_stale_count - skipped_excluded_location,
             "skipped_stale_or_unknown": skipped_stale_count,
+            "skipped_excluded_location": skipped_excluded_location,
         }
 
     async def ingest_all(

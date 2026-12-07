@@ -19,6 +19,7 @@ class CandidateProfile(Base):
     education = Column(JSON, nullable=True)
     target_roles = Column(JSON, nullable=True)
     total_experience_years = Column(Float, nullable=True)  # Auto-computed from resume
+    application_facts = Column(JSON, nullable=True)
     vector_embedding = Column(JSON, nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())

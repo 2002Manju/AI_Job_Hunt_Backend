@@ -84,8 +84,15 @@ def get_preferences(
             currency="INR",
             experience_level="ANY",
             min_match_score=75,
+            high_match_threshold=80,
             preferred_company_size="ANY",
-            excluded_companies=[]
+            excluded_companies=[],
+            priority_companies=[],
+            notify_jobs=True, notify_high_matches=True, notify_applications=True,
+            notify_browser_assistance=True, notify_approvals=True, notify_submissions=True,
+            notify_daily_summary=True, notify_scheduler_failures=True,
+            quiet_hours_start="22:00", quiet_hours_end="08:00",
+            notification_timezone="Asia/Kolkata", max_notifications_per_day=30,
         )
         db.add(pref)
         db.commit()
@@ -127,8 +134,19 @@ def update_preferences(
             currency=body.currency,
             experience_level=body.experience_level,
             min_match_score=body.min_match_score,
+            high_match_threshold=body.high_match_threshold,
             preferred_company_size=body.preferred_company_size,
-            excluded_companies=body.excluded_companies
+            excluded_companies=body.excluded_companies,
+            priority_companies=body.priority_companies,
+            notify_jobs=body.notify_jobs, notify_high_matches=body.notify_high_matches,
+            notify_applications=body.notify_applications,
+            notify_browser_assistance=body.notify_browser_assistance,
+            notify_approvals=body.notify_approvals, notify_submissions=body.notify_submissions,
+            notify_daily_summary=body.notify_daily_summary,
+            notify_scheduler_failures=body.notify_scheduler_failures,
+            quiet_hours_start=body.quiet_hours_start, quiet_hours_end=body.quiet_hours_end,
+            notification_timezone=body.notification_timezone,
+            max_notifications_per_day=body.max_notifications_per_day,
         )
         db.add(pref)
     else:
@@ -145,8 +163,22 @@ def update_preferences(
         pref.currency = body.currency
         pref.experience_level = body.experience_level
         pref.min_match_score = body.min_match_score
+        pref.high_match_threshold = body.high_match_threshold
         pref.preferred_company_size = body.preferred_company_size
         pref.excluded_companies = body.excluded_companies
+        pref.priority_companies = body.priority_companies
+        pref.notify_jobs = body.notify_jobs
+        pref.notify_high_matches = body.notify_high_matches
+        pref.notify_applications = body.notify_applications
+        pref.notify_browser_assistance = body.notify_browser_assistance
+        pref.notify_approvals = body.notify_approvals
+        pref.notify_submissions = body.notify_submissions
+        pref.notify_daily_summary = body.notify_daily_summary
+        pref.notify_scheduler_failures = body.notify_scheduler_failures
+        pref.quiet_hours_start = body.quiet_hours_start
+        pref.quiet_hours_end = body.quiet_hours_end
+        pref.notification_timezone = body.notification_timezone
+        pref.max_notifications_per_day = body.max_notifications_per_day
 
     db.commit()
     db.refresh(pref)

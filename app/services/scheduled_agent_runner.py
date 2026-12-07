@@ -63,6 +63,23 @@ class ScheduledAgentRunner:
             logger.info("Scheduled agent worker finished with status '%s'.", result.get("status"))
         except Exception:
             logger.exception("Scheduled agent worker failed unexpectedly.")
+            try:
+                async def notify_scheduler_failure():
+                    from app.models.user import User
+                    from app.services.notification_events import emit_notification
+
+                    for candidate in db.query(User).filter(User.telegram_chat_id.is_not(None)).all():
+                        await emit_notification(
+                            db, candidate.id, "scheduler_failed",
+                            f"scheduler_failed:{candidate.id}:{datetime.now(timezone.utc).date().isoformat()}",
+                            "The scheduled job search encountered an error. Check the dashboard for run details.",
+                            category="scheduler_failures",
+                        )
+
+                from datetime import datetime, timezone
+                asyncio.run(notify_scheduler_failure())
+            except Exception:
+                logger.exception("Scheduler failure notifications could not be delivered")
         finally:
             db.close()
             with self._state_lock:

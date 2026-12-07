@@ -1,13 +1,25 @@
-import httpx
+"""Remotive Public Remote Jobs Collector."""
+
+from __future__ import annotations
+
 import hashlib
 import logging
 from typing import List, Optional
 
-from app.collectors.base import AbstractJobSource
-from app.schemas.job import NormalizedJob
+import httpx
+
+from app.collectors.base import (
+    AbstractJobSource,
+    clean_html_fragment,
+    compute_job_content_hash,
+    probe_endpoint_health,
+)
 from app.collectors.date_utils import parse_posted_at
+from app.schemas.job import NormalizedJob
+from app.services.location_engine import location_engine
 
 logger = logging.getLogger("ai_job_hunt_backend.collectors.remotive")
+
 
 class RemotiveJobSource(AbstractJobSource):
     BASE_URL = "https://remotive.com/api/remote-jobs"
@@ -20,19 +32,19 @@ class RemotiveJobSource(AbstractJobSource):
     def source_name(self) -> str:
         return "Remotive Live Job Feed"
 
-    def _compute_hash(self, company: str, title: str, location: str) -> str:
-        raw = f"{company.strip().lower()}:{title.strip().lower()}:{location.strip().lower()}"
-        return hashlib.sha256(raw.encode("utf-8")).hexdigest()
-
     async def search_jobs(
-        self, query: Optional[str] = None, location: Optional[str] = None, limit: int = 50
+        self,
+        query: Optional[str] = None,
+        location: Optional[str] = None,
+        limit: int = 50,
+        api_key: Optional[str] = None,
     ) -> List[NormalizedJob]:
         results: List[NormalizedJob] = []
         try:
             async with httpx.AsyncClient(timeout=15.0) as client:
-                params = {"category": "software-dev", "limit": str(limit)}
-                if query:
-                    params["search"] = query
+                params = {"limit": str(limit)}
+                if query and query.strip():
+                    params["search"] = query.strip()
 
                 response = await client.get(self.BASE_URL, params=params)
                 if response.status_code != 200:
@@ -40,32 +52,39 @@ class RemotiveJobSource(AbstractJobSource):
                     return []
 
                 data = response.json()
-                raw_jobs = data.get("jobs", [])
+                raw_jobs = data.get("jobs", []) if isinstance(data, dict) else []
 
-                india_keywords = ["india", "bengaluru", "bangalore", "hyderabad", "pune", "gurgaon", "noida", "mumbai", "delhi", "chennai"]
-                allowed_tech_keywords = ["developer", "engineer", "fullstack", "full-stack", "full stack", "backend", "back-end", "back end", "frontend", "front-end", "front end", "software", "python", "react", "node", "java", "javascript", "typescript", "devops", "cloud"]
-                unrelated_keywords = ["assistant", "copywriter", "writer", "marketing", "sales", "desk", "support", "customer service", "recruiter", "hr", "designer", "labeling", "receptionist"]
-
-                for item in raw_jobs[:limit]:
-                    req_location = item.get("candidate_required_location") or ""
-                    req_loc_lower = req_location.lower()
-                    job_title = item.get("title") or ""
-                    job_title_lower = job_title.lower()
-
-                    # 1. STRICT LOCATION FILTER: Must explicitly match India or Bengaluru
-                    if not any(ik in req_loc_lower for ik in india_keywords):
+                for item in raw_jobs:
+                    if len(results) >= limit:
+                        break
+                    req_location = (item.get("candidate_required_location") or "").strip()
+                    job_title = (item.get("title") or "").strip()
+                    if not job_title:
                         continue
 
-                    # 2. STRICT TECH ROLE FILTER: Must be an engineering role
-                    if not any(tk in job_title_lower for tk in allowed_tech_keywords):
-                        continue
-                    if any(uk in job_title_lower for uk in unrelated_keywords):
+                    raw_desc = item.get("description") or ""
+                    clean_desc = clean_html_fragment(raw_desc) or job_title
+
+                    loc_eval = location_engine.evaluate(
+                        location=req_location,
+                        title=job_title,
+                        description=clean_desc,
+                        is_remote=True,
+                    )
+                    if loc_eval.location_eligibility == "EXCLUDED":
                         continue
 
-                    comp_name = item.get("company_name", "Unknown Company")
-                    desc = item.get("description", "")
-                    skills = item.get("tags") or ["Python", "JavaScript", "Software Development"]
-                    source_job_id = str(item.get("id") or f"remotive_{hashlib.md5(job_title.encode()).hexdigest()[:8]}")
+                    comp_name = (item.get("company_name") or "").strip()
+                    if not comp_name:
+                        continue
+
+                    raw_tags = item.get("tags")
+                    skills = [str(t).strip() for t in raw_tags if t] if isinstance(raw_tags, list) else []
+
+                    source_job_id = str(
+                        item.get("id")
+                        or f"remotive_{hashlib.md5(job_title.encode()).hexdigest()[:8]}"
+                    )
                     apply_url = item.get("url") or f"https://remotive.com/remote-jobs/{source_job_id}"
 
                     raw_jt = item.get("job_type")
@@ -73,42 +92,47 @@ class RemotiveJobSource(AbstractJobSource):
                         raw_jt = raw_jt[0] if raw_jt else "FULL_TIME"
                     jt_str = str(raw_jt or "FULL_TIME").upper().replace("-", "_")
 
-                    content_hash = self._compute_hash(comp_name, job_title, req_location)
+                    content_hash = compute_job_content_hash(comp_name, job_title, req_location)
 
-                    normalized = NormalizedJob(
-                        source_id=self.source_id,
-                        source_job_id=source_job_id,
-                        title=job_title,
-                        company=comp_name,
-                        company_url=f"https://remotive.com/company/{comp_name.lower().replace(' ', '-')}",
-                        location=req_location,
-                        is_remote=True,
-                        job_type=jt_str,
-                        experience_level="MID_LEVEL",
-                        salary_min=None,
-                        salary_max=None,
-                        currency="USD",
-                        description=desc,
-                        skills_required=skills[:6],
-                        posted_at=parse_posted_at(item.get("publication_date")),
-                        application_url=apply_url,
-                        content_hash=content_hash
+                    results.append(
+                        NormalizedJob(
+                            source_id=self.source_id,
+                            source_job_id=source_job_id,
+                            title=job_title,
+                            company=comp_name,
+                            company_url=None,
+                            location=req_location,
+                            is_remote=(loc_eval.work_mode == "REMOTE"),
+                            work_mode=loc_eval.work_mode,
+                            city=loc_eval.city,
+                            state=loc_eval.state,
+                            country=loc_eval.country,
+                            remote_scope=loc_eval.remote_scope,
+                            location_eligibility=loc_eval.location_eligibility,
+                            location_priority=loc_eval.location_priority,
+                            location_reason=loc_eval.location_reason,
+                            job_type=jt_str,
+                            experience_level=None,
+                            salary_min=None,
+                            salary_max=None,
+                            currency=None,
+                            description=clean_desc,
+                            skills_required=skills[:10],
+                            posted_at=parse_posted_at(item.get("publication_date")),
+                            application_url=apply_url,
+                            content_hash=content_hash,
+                        )
                     )
-                    results.append(normalized)
-
-        except Exception as e:
-            logger.error(f"Error fetching live jobs from Remotive: {e}")
+        except Exception as exc:
+            logger.error(f"Error fetching live jobs from Remotive: {exc}")
 
         return results
 
     async def get_job_details(self, job_id: str) -> Optional[NormalizedJob]:
-        all_jobs = await self.search_jobs(limit=100)
-        for job in all_jobs:
-            if job.source_job_id == job_id:
-                return job
         return None
 
     async def health_check(self) -> bool:
-        return True
+        return await probe_endpoint_health(f"{self.BASE_URL}?limit=1")
+
 
 remotive_job_source = RemotiveJobSource()

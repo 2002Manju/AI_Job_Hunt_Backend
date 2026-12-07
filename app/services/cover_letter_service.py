@@ -1,9 +1,10 @@
 """
 Cover Letter Generator Service
-Generates tailored AI cover letters when a job scores >= 85% (EXCELLENT).
+Generates tailored AI cover letters grounded strictly in verified candidate facts.
 """
 import logging
 from typing import Optional
+from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.orm import Session
 
 from app.services.ai_service import ai_service
@@ -40,19 +41,33 @@ class CoverLetterService:
         resume: Resume,
         profile: CandidateProfile,
         job: Job,
-        match: JobMatch,
-        db: Session
+        match: Optional[JobMatch] = None,
+        db: Optional[Session] = None,
     ) -> Optional[str]:
         """
-        Generates a tailored cover letter for the given job match.
-        Only called for jobs with overall_score >= 85 (EXCELLENT).
+        Generates a tailored cover letter for the given job and verified candidate profile.
+        Works with or without an existing JobMatch record.
         Returns the cover letter text or None on failure.
         """
-        matched_skills_str = ", ".join(match.matched_skills[:5]) if match.matched_skills else "relevant technical skills"
+        matched_skills = (match.matched_skills or []) if match else []
+        missing_skills = (match.missing_skills or []) if match else []
+        matched_skills_str = ", ".join(matched_skills[:5]) if matched_skills else "relevant technical skills"
+        score_str = f"{int(match.overall_score)}%" if match and match.overall_score is not None else "N/A"
+
+        facts = {}
+        try:
+            if "application_facts" not in sa_inspect(profile).unloaded:
+                facts = getattr(profile, "application_facts", None) or {}
+        except Exception:
+            facts = getattr(profile, "application_facts", None) or {}
+        verified_location = facts.get("current_city") or profile.location or "Not specified"
+        work_auth = facts.get("work_authorization") or "Not specified"
 
         prompt = f"""
-Candidate Profile:
+Candidate Profile (VERIFIED FACTS ONLY — DO NOT INVENT ANYTHING ELSE):
 - Name: {profile.full_name or 'The Candidate'}
+- Current Location: {verified_location}
+- Work Authorization: {work_auth}
 - Skills: {', '.join((profile.skills or [])[:12])}
 - Experience: {profile.total_experience_years or 0} years
 - Summary: {profile.summary or ''}
@@ -61,13 +76,13 @@ Candidate Profile:
 Job Details:
 - Title: {job.title}
 - Company: {job.company}
-- Location: {job.location}
+- Location: {job.location or 'Not specified'}
 - Description: {(job.description or '')[:800]}
 
 Match Details:
-- Match Score: {int(match.overall_score)}%
+- Match Score: {score_str}
 - Matched Skills: {matched_skills_str}
-- Missing Skills: {', '.join(match.missing_skills[:3]) if match.missing_skills else 'None'}
+- Missing Skills: {', '.join(missing_skills[:3]) if missing_skills else 'None'}
 
 Please write a tailored 3-paragraph cover letter for this candidate applying to this job.
 """

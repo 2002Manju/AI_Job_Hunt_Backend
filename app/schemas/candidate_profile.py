@@ -1,6 +1,7 @@
 from pydantic import BaseModel, ConfigDict, EmailStr
-from typing import Optional, List
+from typing import Optional, List, Dict, Any
 from datetime import datetime
+from app.schemas.application import ApplicationFacts
 
 class ExperienceItem(BaseModel):
     company: str
@@ -37,6 +38,7 @@ class CandidateProfileUpdate(BaseModel):
     summary: Optional[str] = None
     skills: Optional[List[str]] = None
     target_roles: Optional[List[str]] = None
+    application_facts: Optional[ApplicationFacts] = None
 
 class CandidateProfileResponse(BaseModel):
     id: str
@@ -51,6 +53,8 @@ class CandidateProfileResponse(BaseModel):
     experience: Optional[List[dict]] = []
     education: Optional[List[dict]] = []
     target_roles: Optional[List[str]] = []
+    total_experience_years: Optional[float] = None
+    application_facts: Optional[Dict[str, Any]] = None
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None
 

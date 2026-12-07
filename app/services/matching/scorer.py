@@ -7,6 +7,7 @@ from app.schemas.job_match import ScoreBreakdown
 from app.services.matching.skill_normalizer import match_skills_fuzzy, calculate_bm25_relevance, normalize_skill_set
 from app.services.matching.vector_similarity import cosine_similarity
 from app.services.role_synonym_registry import get_role_synonyms, roles_are_synonymous
+from app.services.location_engine import location_engine
 
 class DeterministicScorer:
     """
@@ -48,7 +49,33 @@ class DeterministicScorer:
             )
             return breakdown, [], [], "POOR", "SKIP", "Company is blacklisted."
 
-        # --- Non-engineering / unrelated title penalty keywords ---
+        # --- Role Match (20%) using Role Synonym Registry ---
+        target_roles = (preference.target_roles if preference and preference.target_roles else profile.target_roles) or ["Software Engineer"]
+        alt_titles = (preference.alternative_titles if preference else []) or []
+        all_roles = list(set(target_roles + alt_titles))
+
+        seniority_prefixes = (
+            "senior ", "sr. ", "sr ", "junior ", "jr. ", "jr ",
+            "lead ", "staff ", "principal ", "associate ", "entry level ", "entry-level "
+        )
+        expanded_role_set = set()
+        for r in all_roles:
+            r_clean = (r or "").lower().strip()
+            if not r_clean:
+                continue
+            expanded_role_set.update(get_role_synonyms(r_clean))
+            for prefix in seniority_prefixes:
+                if r_clean.startswith(prefix):
+                    base_role = r_clean[len(prefix):].strip()
+                    if base_role:
+                        expanded_role_set.update(get_role_synonyms(base_role))
+
+        role_match_found = any(
+            (r in job_title_lower or job_title_lower in r or roles_are_synonymous(r, job_title_lower))
+            for r in expanded_role_set if r
+        )
+
+        # --- Non-matching unrelated title penalty (respects candidate's own target roles) ---
         unrelated_titles = [
             "telecaller", "tele-caller", "tele calling", "telecalling", "sales", "sales executive",
             "field sales", "bpo", "call center", "voice process", "non voice", "telemarketing",
@@ -56,25 +83,25 @@ class DeterministicScorer:
             "receptionist", "data entry", "delivery boy", "promoter", "collection executive",
             "assistant", "desk", "support", "copywriter", "accountant"
         ]
-        is_unrelated_role = any(kw in job_title_lower for kw in unrelated_titles)
+        candidate_role_context = " ".join(all_roles + (profile.skills or []) + [profile.summary or ""]).lower()
+        is_unrelated_role = (
+            not role_match_found
+            and any(
+                kw in job_title_lower and kw not in candidate_role_context
+                for kw in unrelated_titles
+            )
+        )
 
-        # --- LOCATION PRECISION TIERS (10%) ---
-        bengaluru_keywords = ["bengaluru", "bangalore"]
-        india_remote_keywords = ["india remote", "remote india", "work from home", "wfh", "pan india"]
-        india_keywords = ["india", "hyderabad", "pune", "gurgaon", "gurugram", "noida", "mumbai", "delhi", "chennai", "kolkata", "ahmedabad"]
-
-        if any(k in job_loc_lower for k in bengaluru_keywords):
-            loc_score = 10.0
-            is_india_location = True
-        elif any(k in job_loc_lower for k in india_remote_keywords):
-            loc_score = 8.0
-            is_india_location = True
-        elif any(k in job_loc_lower for k in india_keywords):
-            loc_score = 5.0
-            is_india_location = True
-        else:
-            loc_score = 0.0
-            is_india_location = False
+        # --- LOCATION ELIGIBILITY & PRIORITY (10% weight preserved) ---
+        loc_eval = location_engine.evaluate(
+            location=job.location,
+            title=job.title,
+            description=job.description,
+            is_remote=job.is_remote,
+        )
+        loc_score = loc_eval.location_score
+        is_location_excluded = loc_eval.location_eligibility == "EXCLUDED"
+        is_location_verification_required = loc_eval.location_eligibility == "LOCATION_VERIFICATION_REQUIRED"
 
         # --- Layer 1: Vector Semantic Similarity ---
         cand_embedding = getattr(profile, "vector_embedding", None)
@@ -103,21 +130,6 @@ class DeterministicScorer:
             effective_skill_ratio = skill_ratio
 
         tech_skill_score = round(effective_skill_ratio * 30.0, 1)
-
-        # --- Role Match (20%) using Role Synonym Registry ---
-        target_roles = (preference.target_roles if preference and preference.target_roles else profile.target_roles) or ["Software Engineer"]
-        alt_titles = (preference.alternative_titles if preference else []) or []
-        all_roles = list(set(target_roles + alt_titles))
-
-        # Expand each target role with all synonyms
-        expanded_role_set = set()
-        for r in all_roles:
-            expanded_role_set.update(get_role_synonyms(r))
-
-        role_match_found = any(
-            (r in job_title_lower or job_title_lower in r or roles_are_synonymous(r, job_title_lower))
-            for r in expanded_role_set if r
-        )
 
         if role_match_found:
             role_score = 20.0
@@ -178,7 +190,7 @@ class DeterministicScorer:
             education_score = 4.0
 
         # --- DISQUALIFICATION CHECK ---
-        if not is_india_location or is_unrelated_role or is_experience_mismatch or (len(matched_skills) == 0 and not role_match_found):
+        if is_location_excluded or is_unrelated_role or is_experience_mismatch or (len(matched_skills) == 0 and not role_match_found):
             total = 0
             classification = "POOR"
             recommendation = "SKIP"
@@ -213,19 +225,25 @@ class DeterministicScorer:
                 classification = "POOR"
                 recommendation = "SKIP"
 
+            if is_location_verification_required and recommendation in ("APPLY_NOW", "APPLY"):
+                recommendation = "CONSIDER"
+
         # --- SPECIFIC AI REASONING (not generic) ---
-        if matched_skills:
-            skills_mentioned = ", ".join(matched_skills[:4])
-            loc_label = job.location or "India"
-            reasoning = f"Strong match for {skills_mentioned} in {loc_label}."
-        elif role_match_found:
-            reasoning = f"Role title matches target profile for {job.title} in {job.location or 'India'}."
+        if is_location_excluded:
+            reasoning = loc_eval.location_reason
         elif is_experience_mismatch:
             reasoning = f"Experience mismatch: requires {job_min_exp:.0f}+ yrs, candidate has {cand_exp:.1f} yrs."
-        elif not is_india_location:
-            reasoning = f"Location mismatch: job is in {job.location or 'unknown'}, candidate targets India."
+        elif matched_skills:
+            skills_mentioned = ", ".join(matched_skills[:4])
+            loc_label = loc_eval.city or job.location or "specified location"
+            reasoning = f"Strong match for {skills_mentioned} in {loc_label}."
+        elif role_match_found:
+            reasoning = f"Role title matches target profile for {job.title} in {loc_eval.city or job.location or 'specified location'}."
         else:
             reasoning = f"Partial match for {job.title} at {job.company}."
+
+        if is_location_verification_required and not is_location_excluded:
+            reasoning = f"[Location Verification Required] {loc_eval.location_reason} {reasoning}"
 
         breakdown = ScoreBreakdown(
             technical_skill_score=tech_skill_score,

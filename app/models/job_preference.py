@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, Float, JSON, ForeignKey, DateTime, func, Integer
+from sqlalchemy import Column, String, Float, JSON, ForeignKey, DateTime, func, Integer, Boolean
 from sqlalchemy.orm import relationship
 import uuid
 from app.core.database import Base
@@ -21,9 +21,22 @@ class JobPreference(Base):
     currency = Column(String, default="INR")
     experience_level = Column(String, default="ANY")
     min_match_score = Column(Integer, default=75)
+    high_match_threshold = Column(Integer, nullable=True, default=80)
     preferred_company_size = Column(String, default="ANY")
     excluded_companies = Column(JSON, nullable=True)
     priority_companies = Column(JSON, nullable=True)  # Dream companies that get +5 score bonus
+    notify_jobs = Column(Boolean, nullable=True, default=True)
+    notify_high_matches = Column(Boolean, nullable=True, default=True)
+    notify_applications = Column(Boolean, nullable=True, default=True)
+    notify_browser_assistance = Column(Boolean, nullable=True, default=True)
+    notify_approvals = Column(Boolean, nullable=True, default=True)
+    notify_submissions = Column(Boolean, nullable=True, default=True)
+    notify_daily_summary = Column(Boolean, nullable=True, default=True)
+    notify_scheduler_failures = Column(Boolean, nullable=True, default=True)
+    quiet_hours_start = Column(String, nullable=True, default="22:00")
+    quiet_hours_end = Column(String, nullable=True, default="08:00")
+    notification_timezone = Column(String, nullable=True, default="Asia/Kolkata")
+    max_notifications_per_day = Column(Integer, nullable=True, default=30)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
 

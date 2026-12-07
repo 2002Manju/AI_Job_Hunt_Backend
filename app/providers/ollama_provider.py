@@ -40,12 +40,9 @@ class OllamaProvider(AbstractAIProvider):
     async def generate_structured(
         self, prompt: str, response_schema: Type[BaseModel], system_instruction: Optional[str] = None
     ) -> BaseModel:
-        schema_json = json.dumps(response_schema.model_json_schema(), indent=2)
-        format_instruction = f"Output ONLY valid JSON matching schema:\n{schema_json}"
-        full_system = f"{system_instruction}\n\n{format_instruction}" if system_instruction else format_instruction
-        raw_output = await self.generate_text(prompt, system_instruction=full_system)
-        cleaned = raw_output.replace("```json", "").replace("```", "").strip()
-        return response_schema.model_validate_json(cleaned)
+        return await self.generate_structured_with_repair(
+            prompt, response_schema, system_instruction=system_instruction
+        )
 
     async def create_embedding(self, text: str) -> List[float]:
         import hashlib

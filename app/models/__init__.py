@@ -8,12 +8,14 @@ from app.models.saved_job import SavedJob
 from app.models.application import Application
 from app.models.notification import Notification
 from app.models.agent_run import AgentRun
+from app.models.company import Company
 
 __all__ = [
     "User",
     "Resume",
     "CandidateProfile",
     "JobPreference",
+    "Company",
     "Job",
     "JobMatch",
     "SavedJob",

@@ -1,4 +1,4 @@
-﻿import httpx
+import httpx
 import hashlib
 import logging
 import re
@@ -104,7 +104,7 @@ class IndeedJobCollector(AbstractJobSource):
                 for item in jobs_data:
                     title = self._safe_str(item.get("title"), "Software Developer")
                     company = self._safe_str(item.get("company") or item.get("companyName"), "Indeed Verified Employer")
-                    loc_str = self._safe_str(item.get("location"), search_location)
+                    loc_str = self._safe_str(item.get("location"), "")
 
                     job_key = self._safe_str(item.get("jobKey"))
                     apply_url = item.get("viewJobUrl") or (f"https://in.indeed.com/viewjob?jk={job_key}" if job_key else "https://in.indeed.com")
@@ -123,7 +123,7 @@ class IndeedJobCollector(AbstractJobSource):
                         title=title,
                         company=company if company else "Indeed Verified Employer",
                         company_url=f"https://www.google.com/search?q={company}",
-                        location=loc_str if loc_str else search_location,
+                        location=loc_str,
                         is_remote=is_remote,
                         job_type="FULL_TIME",
                         experience_level=self._normalize_experience(title, clean_desc),
